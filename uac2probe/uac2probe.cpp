@@ -4,6 +4,9 @@
  *   uac2probe hub [VID:PID] [-o file]   read descriptors through the USB hub
  *                                       (works whatever driver the device has)
  *   uac2probe file <dump>               parse a saved dump offline
+ *   uac2probe usb [VID:PID] [--rate HZ] [-o file]
+ *                                       open the device through libusbK and
+ *                                       query its clock sources
  *
  * A dump file is "UAC2DUMP", a version byte (1), a speed byte (uac2::UsbSpeed),
  * two reserved bytes, the 18-byte device descriptor, then the whole
@@ -186,7 +189,9 @@ int Usage()
 {
 	fputs("usage:\n"
 		"  uac2probe hub [VID:PID] [-o file]   read descriptors through the USB hub\n"
-		"  uac2probe file <dump>               parse a saved dump\n", stderr);
+		"  uac2probe file <dump>               parse a saved dump\n"
+		"  uac2probe usb [VID:PID] [--rate HZ] [-o file]\n"
+		"                                      query clock sources through libusbK\n", stderr);
 	return 2;
 }
 
@@ -254,6 +259,20 @@ int CmdFile(int argc, char** argv)
 
 } // namespace
 
+// Used by uac2probe_usb.cpp to save what it read through libusbK.
+bool SaveDumpFile(const char* path, uac2::UsbSpeed speed, const std::vector<unsigned char>& device,
+	const std::vector<unsigned char>& config)
+{
+	DeviceDump d;
+	d.port = 0;
+	d.speed = speed;
+	d.device = device;
+	d.config = config;
+	return SaveDump(path, d);
+}
+
+int CmdUsb(int argc, char** argv);   // uac2probe_usb.cpp
+
 int main(int argc, char** argv)
 {
 	if (argc < 2)
@@ -262,5 +281,7 @@ int main(int argc, char** argv)
 		return CmdHub(argc, argv);
 	if (!strcmp(argv[1], "file"))
 		return CmdFile(argc, argv);
+	if (!strcmp(argv[1], "usb"))
+		return CmdUsb(argc, argv);
 	return Usage();
 }

@@ -41,10 +41,12 @@
   <PropertyGroup Condition="'$(Platform)'=='Win32'">
     <OutDir>$(ProjectDir)$(Configuration)\bin\</OutDir>
     <IntDir>$(ProjectDir)$(Configuration)\obj\</IntDir>
+    <LibusbKArch>x86</LibusbKArch>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Platform)'=='x64'">
     <OutDir>$(ProjectDir)$(Configuration)\bin64\</OutDir>
     <IntDir>$(ProjectDir)$(Configuration)\obj64\</IntDir>
+    <LibusbKArch>amd64</LibusbKArch>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
@@ -55,7 +57,8 @@
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
-      <AdditionalDependencies>setupapi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>setupapi.lib;libusbK.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>../libusbK-dev-kit/bin/lib/$(LibusbKArch);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
@@ -84,10 +87,15 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="uac2probe.cpp" />
+    <ClCompile Include="uac2probe_usb.cpp" />
     <ClCompile Include="../uaclib/uac2desc.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="../uaclib/uac2desc.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- Put the matching libusbK.dll next to the exe, so it runs where Zadig did not install one. -->
+  <Target Name="CopyLibusbK" AfterTargets="Build">
+    <Copy SourceFiles="$(ProjectDir)../libusbK-dev-kit/bin/dll/$(LibusbKArch)/libusbK.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>
