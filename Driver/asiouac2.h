@@ -3,8 +3,8 @@
 # Win-Widget. Windows related software for Audio-Widget/SDR-Widget (http://code.google.com/p/sdr-widget/)
 # Copyright (C) 2012 Nikolay Kovbasa
 #
-# Permission to copy, use, modify, sell and distribute this software 
-# is granted provided this copyright notice appears in all copies. 
+# Permission to copy, use, modify, sell and distribute this software
+# is granted provided this copyright notice appears in all copies.
 # This software is provided "as is" without express or implied
 # warranty, and with no claim as to its suitability for any purpose.
 #
@@ -17,26 +17,15 @@
 	Steinberg Audio Stream I/O API
 	(c) 1999, Steinberg Soft- und Hardware GmbH
 */
-
+// 2026: rebuilt on the uac2 stream engine (uac2device, uac2stream, uac2ring)
+// for any UAC2 device bound to libusbK. Playback only for now.
 
 #ifndef _asiosmpl_
 #define _asiosmpl_
 
 #include "asiosys.h"
 
-#define DRIVER_VERSION		0x00000002L
-#define SAMPLE_RATE_INITIAL 100
-
-enum
-{
-	USBAudioClassUnknown = 0,
-	USBAudioClass1,
-	USBAudioClass2
-};
-
-
-
-#if WINDOWS
+#define DRIVER_VERSION		0x00000003L
 
 #include "rpc.h"
 #include "rpcndr.h"
@@ -47,8 +36,12 @@ enum
 
 #include "combase.h"
 #include "iasiodrv.h"
-#include "USBAudioDevice.h"
 
+#include <vector>
+
+#include "uac2device.h"
+#include "uac2stream.h"
+#include "uac2ring.h"
 
 class AsioUAC2 : public IASIO, public CUnknown
 {
@@ -57,31 +50,11 @@ public:
 	~AsioUAC2();
 
 	DECLARE_IUNKNOWN
-    //STDMETHODIMP QueryInterface(REFIID riid, void **ppv) {      \
-    //    return GetOwner()->QueryInterface(riid,ppv);            \
-    //};                                                          \
-    //STDMETHODIMP_(ULONG) AddRef() {                             \
-    //    return GetOwner()->AddRef();                            \
-    //};                                                          \
-    //STDMETHODIMP_(ULONG) Release() {                            \
-    //    return GetOwner()->Release();                           \
-    //};
 
 	// Factory method
 	static CUnknown *CreateInstance(LPUNKNOWN pUnk, HRESULT *phr);
 	// IUnknown
 	virtual HRESULT STDMETHODCALLTYPE NonDelegatingQueryInterface(REFIID riid,void **ppvObject);
-#else
-
-#include "asiodrvr.h"
-
-//---------------------------------------------------------------------------------------------
-class AsioUAC2 : public AsioDriver
-{
-public:
-	AsioUAC2 ();
-	~AsioUAC2 ();
-#endif
 
 	ASIOBool init (void* sysRef);
 	void getDriverName (char *name);	// max 32 bytes incl. terminating zero
@@ -113,84 +86,62 @@ public:
 	ASIOError future (ASIOInt32 selector, void *opt);
 	ASIOError outputReady ();
 
-	void DeviceNotify(int reason);
-
-	void bufferSwitch ();
-	long getMilliSeconds () {return milliSeconds;}
-
-	template <typename T_SRC, typename T_DST> void FillInputData(UCHAR *buffer, int& len);
-	template <typename T_SRC, typename T_DST> void FillOutputData(UCHAR *buffer, int& len);
-	
-	static void sFillOutputData3(void* context, UCHAR *buffer, int& len);
-	static void sFillInputData3(void* context, UCHAR *buffer, int& len);
-	static void sFillOutputData4(void* context, UCHAR *buffer, int& len);
-	static void sFillInputData4(void* context, UCHAR *buffer, int& len);
-
-	static void sDeviceNotify(void* context, int reason);
-
 private:
-friend void myTimer();
+	// USB side: the render callback of the stream engine, on its streaming thread
+	static void Render(void* context, unsigned char* dst, int frames, const uac2::PlaybackFormat& format);
 
-	bool inputOpen ();
-	void inputClose ();
-	void input ();
+	// ASIO side: a thread that calls the host's bufferSwitch whenever the ring has room for a block
+	static DWORD WINAPI AsioThreadProc(void* self);
+	void AsioLoop();
+	void SwitchBuffers();
+	void CheckStream();
 
-	bool outputOpen ();
-	void outputClose ();
-	void output ();
+	bool RateSupported(unsigned hz) const;
+	long RingBlocks() const;
+	bool ChoosePlan(unsigned hz, uac2::StreamPlan& plan) const;
+	void RequestReset(const char* why);
+	void StopThread();
+	void Log(const char* format, ...);
+	void SetError(const char* format, ...);
+	int FrameBytes() const { return m_numOutputs * m_sampleBytes; }
 
-#ifdef EMULATION_HARDWARE
-	void timerOn ();
-	void timerOff ();
-#endif
-	void bufferSwitchX ();
+	// device
+	uac2::Device m_dev;
+	uac2::StreamPlan m_plan;
+	uac2::PlaybackStream m_stream;
+	std::vector<uac2::RateRange> m_ranges;
+	int m_preferredBits;
+	bool m_initialized;
 
-	double samplePosition;
-#ifdef EMULATION_HARDWARE
-public:
-#endif
-	double sampleRate;
-#ifdef EMULATION_HARDWARE
-private:
-#endif
+	// ASIO state
 	ASIOCallbacks *callbacks;
 	ASIOTime asioTime;
 	ASIOTimeStamp theSystemTime;
-
-	int m_NumInputs;
-	int m_NumOutputs;
-	int m_inputSampleSize;
-	int m_outputSampleSize;
-	char **inputBuffers;
-	char **outputBuffers;
-	long *inMap;
-	long *outMap;
-
+	double samplePosition;
+	double sampleRate;
+	int m_numOutputs;
+	int m_sampleBytes;                  // bytes per sample, the same in the ASIO buffers and on the wire
+	std::vector<char*> m_outBuffers;    // per output channel: its double buffer, or NULL if inactive
 	long blockFrames;
-	long inputLatency;
-	long outputLatency;
-	long activeInputs;
-	long activeOutputs;
 	long toggle;
-	long milliSeconds;
-	bool active, started;
 	bool timeInfoMode, tcRead;
+	bool m_buffersCreated;
+	bool m_started;
 	char errorMessage[128];
 
-private:
-	int USBAudioClass;
+	// the bridge between the two sides
+	uac2::ByteRing m_ring;               // interleaved frames in the stream's format, RingBlocks() blocks
+	std::vector<unsigned char> m_staging;
+	HANDLE m_asioThread;
+	DWORD m_asioThreadId;
+	HANDLE m_wake;                      // set by Render after it takes data from the ring
+	volatile LONG m_threadStop;
+	volatile LONG m_primed;             // the ring has been filled once
+	volatile LONG m_ringUnderruns;      // Render found the ring short after priming
+	volatile LONG m_resetRequested;
+	DWORD m_lastStatsLog;
 
-	USBAudioDevice *m_device;
-
-	ASIOError StartDevice();
-	ASIOError StopDevice();
-	int currentOutBufferPosition;
-	int currentInBufferPosition;
-
-	volatile bool	m_StopInProgress;
-	HANDLE	m_AsioSyncEvent;
-	HANDLE	m_BufferSwitchEvent;
+	CRITICAL_SECTION m_logLock;
 };
 
 #endif
-

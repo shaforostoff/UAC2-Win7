@@ -3,8 +3,8 @@
 # Win-Widget. Windows related software for Audio-Widget/SDR-Widget (http://code.google.com/p/sdr-widget/)
 # Copyright (C) 2012 Nikolay Kovbasa
 #
-# Permission to copy, use, modify, sell and distribute this software 
-# is granted provided this copyright notice appears in all copies. 
+# Permission to copy, use, modify, sell and distribute this software
+# is granted provided this copyright notice appears in all copies.
 # This software is provided "as is" without express or implied
 # warranty, and with no claim as to its suitability for any purpose.
 #
@@ -18,57 +18,48 @@
 	(c) 1996, Steinberg Soft- und Hardware GmbH
 	charlie (May 1996)
 */
+// 2026: rebuilt on the uac2 stream engine. Two threads meet in a ring of
+// interleaved frames: the engine's streaming thread takes frames out of it
+// for each USB transfer, and the driver's ASIO thread calls the host's
+// bufferSwitch whenever the ring has room for a block and copies the block
+// in. A slow host callback then delays the ring, not the USB queue.
 
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
+#include <algorithm>
 #include "asiouac2.h"
 
+#include "mmsystem.h"
 
-//#define DEFAULT_BLOCK_SIZE 32
-#define DEFAULT_BLOCK_SIZE 256 // BSB 20140427 increased from 128
+namespace {
 
-#ifdef _ENABLE_TRACE
-void debugPrintf(const char *szFormat, ...)
+const long kMinBlock = 64;
+const long kMaxBlock = 4096;
+const int kStatsLogMs = 10000;
+
+// The USB transfer queue; its length adds to the output latency.
+uac2::StreamOptions StreamOptionsForDriver()
 {
-    char str[4096];
-    va_list argptr;
-    va_start(argptr, szFormat);
-    vsprintf(str, szFormat, argptr);
-    va_end(argptr);
-
-    OutputDebugString(str);
+	uac2::StreamOptions o;
+	o.msPerTransfer = 4;
+	o.transfers = 8;
+	o.mmcss = true;
+	return o;
 }
-#endif
 
+} // namespace
 
 //------------------------------------------------------------------------------------------
 
 // extern
 void getNanoSeconds(ASIOTimeStamp *time);
 
-// local
-
-double AsioUAC2s2double (ASIOSamples* samples);
-
 static const double twoRaisedTo32 = 4294967296.;
 static const double twoRaisedTo32Reciprocal = 1. / twoRaisedTo32;
 
-//---------------------------------------------------------------------------------------------
-double AsioUAC2s2double (ASIOSamples* samples)
-{
-	double a = (double)(samples->lo);
-	if (samples->hi)
-		a += (double)(samples->hi) * twoRaisedTo32;
-	return a;
-}
-
 //------------------------------------------------------------------------------------------
-// on windows, we do the COM stuff.
-
-#if WINDOWS
-#include "windows.h"
-#include "mmsystem.h"
-
+// COM
 
 const char driverDescriptionLong[] = "ASIO USB Audio Class 2 Driver";
 const char driverDescriptionShort[] = "ASIO UAC2";
@@ -79,7 +70,7 @@ const char driverDllName[] = "asiouac2.dll";
 CLSID IID_ASIO_DRIVER = { 0xccb9056b, 0x7b74, 0x4677, { 0x8b, 0xde, 0x65, 0xe4, 0x2a, 0xdb, 0x7a, 0x6a } };
 
 CFactoryTemplate g_Templates[1] = {
-    {L"ASIOUAC2", &IID_ASIO_DRIVER, AsioUAC2::CreateInstance} 
+    {L"ASIOUAC2", &IID_ASIO_DRIVER, AsioUAC2::CreateInstance}
 };
 int g_cTemplates = sizeof(g_Templates) / sizeof(g_Templates[0]);
 
@@ -144,71 +135,82 @@ HRESULT _stdcall DllUnregisterServer()
 }
 
 //------------------------------------------------------------------------------------------
-//------------------------------------------------------------------------------------------
 AsioUAC2::AsioUAC2 (LPUNKNOWN pUnk, HRESULT *phr)
-	: CUnknown("ASIOUAC2", pUnk, phr), callbacks(NULL), inputBuffers(NULL), outputBuffers(NULL), 
-	inMap(NULL), outMap(NULL), m_device(NULL), m_AsioSyncEvent(NULL), m_BufferSwitchEvent(NULL), m_StopInProgress(false)
-
-
-//------------------------------------------------------------------------------------------
-
-#else
-
-// when not on windows, we derive from AsioDriver
-AsioUAC2::AsioUAC2 () : AsioDriver (), callbacks(NULL), inputBuffers(NULL), outputBuffers(NULL), 
-	inMap(NULL), outMap(NULL), m_device(NULL), m_AsioSyncEvent(NULL), m_BufferSwitchEvent(NULL), m_StopInProgress(false)
-
-#endif
+	: CUnknown("ASIOUAC2", pUnk, phr), m_preferredBits(32), m_initialized(false), callbacks(NULL),
+	samplePosition(0), sampleRate(44100), m_numOutputs(0), m_sampleBytes(0), blockFrames(512), toggle(0),
+	timeInfoMode(false), tcRead(false), m_buffersCreated(false), m_started(false),
+	m_asioThread(NULL), m_asioThreadId(0), m_wake(NULL), m_threadStop(0), m_primed(0), m_ringUnderruns(0),
+	m_resetRequested(0), m_lastStatsLog(0)
 {
-// ASIO
-	//block number by default
-	blockFrames = DEFAULT_BLOCK_SIZE;
-
-	inputLatency = blockFrames;		// typically
-	outputLatency = blockFrames * 2;
-	
-	// typically blockFrames * 2; try to get 1 by offering direct buffer
-	// access, and using asioPostOutput for lower latency
-	samplePosition = 0;
-	sampleRate = SAMPLE_RATE_INITIAL; 
-	milliSeconds = (long)((double)(blockFrames * 1000) / sampleRate);
-	active = false;
-	started = false;
-	timeInfoMode = false;
-	tcRead = false;
-
-	m_NumInputs = m_NumOutputs = 0;
-	activeInputs = activeOutputs = 0;
-	m_inputSampleSize = m_outputSampleSize = 0;
-
-	toggle = 0;
-	//read position in buffer
-	currentOutBufferPosition = 0;
-	currentInBufferPosition = 0;
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::AsioUAC2()\n");
-#endif
+	InitializeCriticalSection(&m_logLock);
+	memset(&asioTime, 0, sizeof(asioTime));
+	theSystemTime.lo = theSystemTime.hi = 0;
+	errorMessage[0] = 0;
+	m_wake = CreateEvent(NULL, FALSE, FALSE, NULL);
 }
 
 //------------------------------------------------------------------------------------------
 AsioUAC2::~AsioUAC2 ()
 {
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::~AsioUAC2() begin\n");
-#endif
 	stop ();
-	outputClose ();
-	inputClose ();
 	disposeBuffers ();
-	delete m_device;
+	if (m_initialized)
+		Log("driver closed");
+	m_dev.Close();
+	if (m_wake)
+		CloseHandle(m_wake);
+	DeleteCriticalSection(&m_logLock);
+}
 
-	if(m_AsioSyncEvent)
-		CloseHandle(m_AsioSyncEvent);
-	if(m_BufferSwitchEvent)
-		CloseHandle(m_BufferSwitchEvent);
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::~AsioUAC2()\n");
-#endif
+//------------------------------------------------------------------------------------------
+// Key events go to %TEMP%\asiouac2.log (and the debugger), so a host session can be checked afterwards.
+void AsioUAC2::Log(const char* format, ...)
+{
+	char line[512];
+	SYSTEMTIME st;
+	GetLocalTime(&st);
+	int n = sprintf_s(line, "%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ", st.wYear, st.wMonth, st.wDay,
+		st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, GetCurrentProcessId());
+	va_list args;
+	va_start(args, format);
+	vsnprintf_s(line + n, sizeof(line) - n - 2, _TRUNCATE, format, args);
+	va_end(args);
+	strcat_s(line, "\n");
+	OutputDebugStringA(line);
+
+	char path[MAX_PATH];
+	DWORD len = GetTempPathA(MAX_PATH, path);
+	if (!len || len > MAX_PATH - 16)
+		return;
+	strcat_s(path, "asiouac2.log");
+	EnterCriticalSection(&m_logLock);
+	FILE* f = NULL;
+	if (!fopen_s(&f, path, "a") && f)
+	{
+		// keep the log small: start over past 1 MB
+		fseek(f, 0, SEEK_END);
+		if (ftell(f) > 1024 * 1024)
+		{
+			fclose(f);
+			f = NULL;
+			fopen_s(&f, path, "w");
+		}
+		if (f)
+		{
+			fputs(line, f);
+			fclose(f);
+		}
+	}
+	LeaveCriticalSection(&m_logLock);
+}
+
+void AsioUAC2::SetError(const char* format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	vsnprintf_s(errorMessage, sizeof(errorMessage), _TRUNCATE, format, args);
+	va_end(args);
+	Log("error: %s", errorMessage);
 }
 
 //------------------------------------------------------------------------------------------
@@ -230,206 +232,184 @@ void AsioUAC2::getErrorMessage (char *string)
 }
 
 //------------------------------------------------------------------------------------------
+// The ring holds two host buffers plus room for one USB transfer. The host is asked for a buffer
+// as soon as one is free, and a transfer takes its frames all at once, so this leaves the host a
+// whole buffer period to fill each buffer, as ASIO promises.
+long AsioUAC2::RingBlocks() const
+{
+	uac2::StreamOptions o = StreamOptionsForDriver();
+	long transferFrames = (long)(sampleRate * o.msPerTransfer / 1000.0 + 1);
+	return 2 + (transferFrames + blockFrames - 1) / blockFrames;
+}
+
+bool AsioUAC2::RateSupported(unsigned hz) const
+{
+	if (m_ranges.empty())
+		return hz == 44100 || hz == 48000;   // the clock did not say; assume the two basic rates
+	for (size_t i = 0; i < m_ranges.size(); i++)
+	{
+		const uac2::RateRange& r = m_ranges[i];
+		if (hz >= r.min && hz <= r.max && (r.step == 0 || (hz - r.min) % r.step == 0))
+			return true;
+	}
+	return false;
+}
+
+bool AsioUAC2::ChoosePlan(unsigned hz, uac2::StreamPlan& plan) const
+{
+	// Prefer the depth in use, so a rate change keeps the ASIO sample type.
+	int bits = m_plan.alt ? m_plan.alt->bitResolution : m_preferredBits;
+	return uac2::ChoosePlayback(m_dev.Config(), bits, plan, hz);
+}
+
+//------------------------------------------------------------------------------------------
 ASIOBool AsioUAC2::init (void* sysRef)
 {
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::init() begin\n");
-#endif
-	m_device = new USBAudioDevice(true);
-	m_device->InitDevice();
+	if (m_initialized)
+		return ASIOTrue;
+	errorMessage[0] = 0;
 
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::init() end InitDevice(); \n");
-#endif
-
-//	BSB 20140312 copied from AsioUAC2::outputOpen()
-	m_NumOutputs = m_device->GetOutputChannelNumber();
-
-// BSB 20140312 copied from AsioUAC2::inputOpen()
-	m_NumInputs = m_device->GetInputChannelNumber();
-
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::init() end channel setup; \n");
-#endif
-
-	if (inputOpen ())
+	if (!m_dev.Open(0, 0))
 	{
-		if (outputOpen ())
-		{
-			active = true;
-			return true;
-		}
+		SetError("%s", m_dev.LastError().c_str());
+		return ASIOFalse;
+	}
+	uac2::StreamPlan plan;
+	if (!uac2::ChoosePlayback(m_dev.Config(), m_preferredBits, plan))
+	{
+		SetError("%s has no PCM playback alt setting", m_dev.Info().description.c_str());
+		m_dev.Close();
+		return ASIOFalse;
+	}
+	if (plan.feedbackMode == uac2::StreamPlan::FeedbackImplicit)
+	{
+		SetError("%s uses implicit feedback, which is not supported yet", m_dev.Info().description.c_str());
+		m_dev.Close();
+		return ASIOFalse;
+	}
+
+	m_ranges.clear();
+	unsigned current = 0;
+	if (plan.clock)
+	{
+		m_dev.GetSampleRates(*plan.function, plan.clock->id, m_ranges);
+		m_dev.GetSampleRate(*plan.function, plan.clock->id, current);
+	}
+	unsigned rate = RateSupported(current) ? current : RateSupported(44100) ? 44100 : (m_ranges.empty() ? 44100 : m_ranges[0].min);
+	m_plan = plan;
+	if (!ChoosePlan(rate, m_plan))
+		m_plan = plan;
+	sampleRate = rate;
+	m_numOutputs = m_plan.alt->nrChannels;
+	m_sampleBytes = m_plan.alt->subslotSize;
+	m_initialized = true;
+
+	std::string rates;
+	for (size_t i = 0; i < m_ranges.size(); i++)
+	{
+		char item[48];
+		if (m_ranges[i].min == m_ranges[i].max)
+			sprintf_s(item, "%s%u", i ? " " : "", m_ranges[i].min);
 		else
-		{
-#ifdef _ENABLE_TRACE
-			debugPrintf("ASIOUAC: AsioUAC2::init() Output open error!!\n");
-#endif
-		}
+			sprintf_s(item, "%s%u-%u", i ? " " : "", m_ranges[i].min, m_ranges[i].max);
+		rates += item;
 	}
-	else
-	{
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::init() Input open error!!\n");
-#endif
-	}
-	//timerOff ();		// de-activate 'hardware'
-	//error
-	if(m_device)
-		m_device->Stop();
-
-	delete m_device;
-	m_device = NULL;
-	
-	outputClose ();
-	inputClose ();
-	return false;
+	Log("init: %s (%04X:%04X, %s), interface %u alt %u, %u ch %u-bit in %u-byte slots, %s feedback; rates %s; now %u Hz",
+		m_dev.Info().description.c_str(), m_dev.Info().vid, m_dev.Info().pid, uac2::SpeedName(m_dev.Speed()),
+		m_plan.alt->interfaceNumber, m_plan.alt->alternateSetting, m_plan.alt->nrChannels, m_plan.alt->bitResolution,
+		m_plan.alt->subslotSize, m_plan.feedbackMode == uac2::StreamPlan::FeedbackExplicit ? "explicit" : "no",
+		rates.empty() ? "unknown" : rates.c_str(), rate);
+	return ASIOTrue;
 }
 
 //------------------------------------------------------------------------------------------
 ASIOError AsioUAC2::start()
 {
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::start() Try start device...\n");
-#endif
-	if(started)
+	if (m_started)
+		return ASE_OK;
+	if (!m_initialized)
+		return ASE_NotPresent;
+	if (!callbacks || !m_buffersCreated)
+		return ASE_InvalidMode;
+
+	m_ring.Resize((size_t)RingBlocks() * blockFrames * FrameBytes());   // depends on the rate: sized here
+	toggle = 0;
+	samplePosition = 0;
+	theSystemTime.lo = theSystemTime.hi = 0;
+	m_primed = 0;
+	m_ringUnderruns = 0;
+	m_resetRequested = 0;
+	m_threadStop = 0;
+	m_lastStatsLog = GetTickCount();
+
+	// USB first: it starts with silence until the ASIO thread has filled the ring.
+	if (!m_stream.Start(m_dev, m_plan, (unsigned)sampleRate, Render, this, StreamOptionsForDriver()))
 	{
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::start() Can't start device: already started!\n");
-#endif
-		return ASE_OK; //ASE_InvalidMode;
-	}
-	if(!m_device)
-	{
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::start() Can't start device: m_device==NULL!\n");
-#endif
+		SetError("cannot start streaming: %s", m_stream.LastError().c_str());
 		return ASE_HWMalfunction;
 	}
-
-	// BSB 20140427 added for cases where start() is called without setSampleRate()
-	if (sampleRate == SAMPLE_RATE_INITIAL) 
+	m_asioThread = CreateThread(NULL, 0, AsioThreadProc, this, 0, &m_asioThreadId);
+	if (!m_asioThread)
 	{
-		setSampleRate ((ASIOSampleRate)44100);
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::start() sampleRate not set, defaulting to 44100!\n");
-#endif
+		m_stream.Stop();
+		SetError("cannot start the ASIO thread (error %lu)", GetLastError());
+		return ASE_HWMalfunction;
 	}
-
-	if (callbacks)
-	{
-		started = false;
-		samplePosition = 0;
-		theSystemTime.lo = theSystemTime.hi = 0;
-		toggle = 0;
-		currentOutBufferPosition = 0;
-		currentInBufferPosition = 0;
-
-#ifdef EMULATION_HARDWARE
-		timerOn ();		
-		started = true;
-		return ASE_OK;
-#else
-		// activate hardware
-		m_StopInProgress = false;
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::start() Exit flag cleared\n");
-#endif
-		ASIOError retVal = m_device->Start() ? ASE_OK : ASE_HWMalfunction;
-		if(retVal == ASE_OK)
-		{
-#ifdef _ENABLE_TRACE
-			debugPrintf("ASIOUAC: AsioUAC2::start() Device started successfully!\n");
-#endif
-			m_device->SetNotifyCallback(AsioUAC2::sDeviceNotify, this);
-			started = true;
-		}
-
-		return retVal;
-#endif
-	}
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::start() Can't start device: callbacks is NULL!\n");
-#endif
-	return ASE_NotPresent;
+	m_started = true;
+	Log("start: %.0f Hz, %ld-frame buffers, %d outputs active", sampleRate, blockFrames,
+		(int)(m_outBuffers.size() - std::count(m_outBuffers.begin(), m_outBuffers.end(), (char*)NULL)));
+	return ASE_OK;
 }
 
 //------------------------------------------------------------------------------------------
+void AsioUAC2::StopThread()
+{
+	if (!m_asioThread)
+		return;
+	InterlockedExchange(&m_threadStop, 1);
+	SetEvent(m_wake);
+	// A host may call stop() from inside bufferSwitch, on the ASIO thread itself: it exits on return.
+	if (GetCurrentThreadId() != m_asioThreadId)
+		WaitForSingleObject(m_asioThread, 2000);
+	CloseHandle(m_asioThread);
+	m_asioThread = NULL;
+	m_asioThreadId = 0;
+}
+
 ASIOError AsioUAC2::stop()
 {
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::stop() Try stop device...\n");
-#endif
-	if(!started)
-	{
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::stop() Can't stop device: already stoped!\n");
-#endif
-		return ASE_OK;//ASE_InvalidMode;
-	}
-	if(!m_device)
-	{
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::stop() Can't stop device: m_device==NULL!\n");
-#endif
-		return ASE_HWMalfunction;
-	}
-
-#ifdef EMULATION_HARDWARE
-	timerOff ();		
-	started = false;
+	if (!m_started)
+		return ASE_OK;
+	m_stream.Stop();
+	StopThread();
+	uac2::StreamStats s = m_stream.Stats();
+	m_started = false;
+	Log("stop: %llu frames sent; underruns: ring %ld, USB queue %u; packet errors %u, transfer errors %u; "
+		"feedback %.3f Hz (%.3f-%.3f), %u values, %u rejected%s%s",
+		s.frames, m_ringUnderruns, s.underruns, s.packetErrors, s.transferErrors, s.feedbackHz, s.feedbackMinHz,
+		s.feedbackMaxHz, s.feedbackValues, s.feedbackRejected, s.failed ? "; stream failed: " : "", s.failed ? s.error.c_str() : "");
 	return ASE_OK;
-#else
-	// de-activate hardware
-	m_StopInProgress = true;
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::stop() Exit flag is set\n");
-#endif
-	if(m_AsioSyncEvent)
-		SetEvent(m_AsioSyncEvent);
-	if(m_BufferSwitchEvent)
-		SetEvent(m_BufferSwitchEvent);
-
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::stop() Before m_device->Stop()\n");
-#endif
-
-	ASIOError retVal = m_device->Stop() ? ASE_OK : ASE_HWMalfunction;
-
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::stop() After m_device->Stop()\n");
-#endif
-		
-	if(retVal == ASE_OK)
-	{
-		m_device->SetNotifyCallback(NULL, this);
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::stop() Device stoped successfully!\n");
-#endif
-		started = false;
-	}
-	return retVal;
-#endif
 }
 
 //------------------------------------------------------------------------------------------
 ASIOError AsioUAC2::getChannels (ASIOInt32 *numInputChannels, ASIOInt32 *numOutputChannels)
 {
-	*numInputChannels = m_NumInputs;
-	*numOutputChannels = m_NumOutputs;
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::getChannels request() m_NumInputs = %d, m_NumOutputs = %d\n", m_NumInputs, m_NumOutputs);
-#endif
+	if (!m_initialized)
+		return ASE_NotPresent;
+	*numInputChannels = 0;
+	*numOutputChannels = m_numOutputs;
 	return ASE_OK;
 }
 
 //------------------------------------------------------------------------------------------
 ASIOError AsioUAC2::getLatencies (ASIOInt32 *_inputLatency, ASIOInt32 *_outputLatency)
 {
-	*_inputLatency = inputLatency;
-	*_outputLatency = outputLatency;
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::getLatencies() InputLatency = %d, outputLatency = %d\n", inputLatency, outputLatency);
-#endif
+	if (!m_initialized)
+		return ASE_NotPresent;
+	uac2::StreamOptions o = StreamOptionsForDriver();
+	long queued = (long)(sampleRate * o.msPerTransfer * o.transfers / 1000.0);
+	*_inputLatency = blockFrames;
+	*_outputLatency = RingBlocks() * blockFrames + queued;   // the ring is ahead of the USB queue
 	return ASE_OK;
 }
 
@@ -437,77 +417,72 @@ ASIOError AsioUAC2::getLatencies (ASIOInt32 *_inputLatency, ASIOInt32 *_outputLa
 ASIOError AsioUAC2::getBufferSize (ASIOInt32 *minSize, ASIOInt32 *maxSize,
 	ASIOInt32 *preferredSize, ASIOInt32 *granularity)
 {
-	*minSize = *maxSize = *preferredSize = blockFrames;		// allow this size only
-	*granularity = 0;
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::getBufferSize() MaxSize=maxSize=preferredSize=%d\n", blockFrames);
-#endif
+	// preferred: the largest power of two up to about 12 ms
+	long preferred = kMinBlock;
+	while (preferred * 2 <= kMaxBlock && preferred * 2 <= (long)(sampleRate * 0.012))
+		preferred *= 2;
+	*minSize = kMinBlock;
+	*maxSize = kMaxBlock;
+	*preferredSize = preferred;
+	*granularity = -1;   // powers of two
 	return ASE_OK;
 }
 
 //------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::canSampleRate (ASIOSampleRate sampleRate)
+ASIOError AsioUAC2::canSampleRate (ASIOSampleRate rate)
 {
-	if(!m_device)
-		return ASE_HWMalfunction;
-	int iSampleRate = (int)sampleRate;
-	if(m_device->CanSampleRate(iSampleRate))
+	if (!m_initialized)
+		return ASE_NotPresent;
+	unsigned hz = (unsigned)(rate + 0.5);
+	uac2::StreamPlan plan;
+	return RateSupported(hz) && ChoosePlan(hz, plan) ? ASE_OK : ASE_NoClock;
+}
+
+//------------------------------------------------------------------------------------------
+ASIOError AsioUAC2::getSampleRate (ASIOSampleRate *rate)
+{
+	if (!m_initialized)
+		return ASE_NotPresent;
+	*rate = sampleRate;
+	return ASE_OK;
+}
+
+//------------------------------------------------------------------------------------------
+ASIOError AsioUAC2::setSampleRate (ASIOSampleRate rate)
+{
+	if (!m_initialized)
+		return ASE_NotPresent;
+	unsigned hz = (unsigned)(rate + 0.5);
+	uac2::StreamPlan plan;
+	if (!RateSupported(hz) || !ChoosePlan(hz, plan))
 	{
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::canSampleRate() request for iSampleRate %d OK\n", iSampleRate);
-#endif
+		Log("setSampleRate %u Hz: not supported", hz);
+		return ASE_NoClock;
+	}
+	if (hz == (unsigned)sampleRate && plan.alt == m_plan.alt)
+		return ASE_OK;
+
+	bool formatChanged = plan.alt->subslotSize != m_plan.alt->subslotSize || plan.alt->nrChannels != m_plan.alt->nrChannels;
+	bool wasStarted = m_started;
+	if (wasStarted)
+		stop();
+	Log("setSampleRate: %.0f -> %u Hz, interface %u alt %u", sampleRate, hz, plan.alt->interfaceNumber, plan.alt->alternateSetting);
+	m_plan = plan;
+	sampleRate = hz;
+	asioTime.timeInfo.sampleRate = sampleRate;
+	asioTime.timeInfo.flags |= kSampleRateChanged;
+
+	if (formatChanged)
+	{
+		// The ASIO sample type or channel count changes: the host has to start over.
+		m_numOutputs = m_plan.alt->nrChannels;
+		m_sampleBytes = m_plan.alt->subslotSize;
+		if (m_buffersCreated)
+			RequestReset("the stream format changes with the rate");
 		return ASE_OK;
 	}
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::canSampleRate() request for iSampleRate %d error!\n", iSampleRate);
-#endif
-	return ASE_NoClock;
-}
-
-//------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::getSampleRate (ASIOSampleRate *sampleRate)
-{
-	*sampleRate = this->sampleRate;
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::getSampleRate() request. Current sampleRate %d\n", (int)*sampleRate);
-#endif
-	return ASE_OK;
-}
-
-//------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::setSampleRate (ASIOSampleRate sampleRate)
-{
-	if(!m_device)
-		return ASE_HWMalfunction;
-	int iSampleRate = (int)sampleRate;
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::setSampleRate() Try change iSampleRate to %d\n", iSampleRate);
-#endif
-
-	//if (sampleRate != this->sampleRate)
-	{
-		if(m_device->SetSampleRate(iSampleRate))
-		{
-			this->sampleRate = sampleRate;
-			asioTime.timeInfo.sampleRate = sampleRate;
-			asioTime.timeInfo.flags |= kSampleRateChanged;
-			milliSeconds = (long)((double)(blockFrames * 1000) / this->sampleRate);
-			if (callbacks && callbacks->sampleRateDidChange)
-				callbacks->sampleRateDidChange (this->sampleRate);
-
-#ifdef _ENABLE_TRACE
-			debugPrintf("ASIOUAC: AsioUAC2::setSampleRate() Samplerate changed to %d\n", (int)sampleRate);
-#endif
-		}
-		else
-		{
-#ifdef _ENABLE_TRACE
-			debugPrintf("ASIOUAC: AsioUAC2::setSampleRate() Samplerate NOT changed to %d\n", (int)sampleRate);
-#endif
-			return ASE_NoClock;
-		}
-
-	}
+	if (wasStarted)
+		return start();
 	return ASE_OK;
 }
 
@@ -521,18 +496,12 @@ ASIOError AsioUAC2::getClockSources (ASIOClockSource *clocks, ASIOInt32 *numSour
 	clocks->isCurrentSource = ASIOTrue;
 	strcpy(clocks->name, "Internal");
 	*numSources = 1;
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::getClockSources()\n");
-#endif
 	return ASE_OK;
 }
 
 //------------------------------------------------------------------------------------------
 ASIOError AsioUAC2::setClockSource (ASIOInt32 index)
 {
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::setClockSource() by index %d\n", (int)index);
-#endif
 	if (!index)
 	{
 		asioTime.timeInfo.flags |= kClockSourceChanged;
@@ -556,71 +525,29 @@ ASIOError AsioUAC2::getSamplePosition (ASIOSamples *sPos, ASIOTimeStamp *tStamp)
 		sPos->hi = 0;
 		sPos->lo = (unsigned long)samplePosition;
 	}
-
-#ifdef _ENABLE_TRACE
-	//debugPrintf("ASIOUAC: Retrieve sample position %d", (int)samplePosition);
-#endif
 	return ASE_OK;
 }
 
 //------------------------------------------------------------------------------------------
 ASIOError AsioUAC2::getChannelInfo (ASIOChannelInfo *info)
 {
-	if(!m_device)
-		return ASE_HWMalfunction;
-
-	if (info->channel < 0 || (info->isInput ? 
-								info->channel >= m_NumInputs 
-									: info->channel >= m_NumOutputs))
+	if (!m_initialized)
+		return ASE_NotPresent;
+	if (info->isInput || info->channel < 0 || info->channel >= m_numOutputs)
 		return ASE_InvalidParameter;
 
-	int slotSize = info->isInput ? 	m_inputSampleSize : m_outputSampleSize;
-	int bitResolution = info->isInput ? m_device->GetADCBitResolution() : m_device->GetDACBitResolution();
-	switch(slotSize)
+	switch (m_sampleBytes)
 	{
-		case 3:
-			{
-				//TODO: check bit resolution
-				info->type = ASIOSTInt24LSB;
-			}
-			break;
-		default:
-			{
-				//TODO: check bit resolution
-				info->type = ASIOSTInt32LSB;
-			}
+	case 2: info->type = ASIOSTInt16LSB; break;
+	case 3: info->type = ASIOSTInt24LSB; break;
+	default: info->type = ASIOSTInt32LSB; break;
 	}
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::getChannelInfo() Channel %d, type %d, slot size %d\n", info->channel, info->type, slotSize);
-#endif
-
 	info->channelGroup = 0;
-	info->isActive = ASIOFalse;
-
-	long i;
-	if (info->isInput)
-	{
-		for (i = 0; i < activeInputs; i++)
-		{
-			if (inMap[i] == info->channel)
-			{
-				info->isActive = ASIOTrue;
-				break;
-			}
-		}
-	}
+	info->isActive = info->channel < (long)m_outBuffers.size() && m_outBuffers[info->channel] ? ASIOTrue : ASIOFalse;
+	if (m_numOutputs == 2)
+		strcpy(info->name, info->channel == 0 ? "Left" : "Right");
 	else
-	{
-		for (i = 0; i < activeOutputs; i++)
-		{
-			if (outMap[i] == info->channel)
-			{
-				info->isActive = ASIOTrue;
-				break;
-			}
-		}
-	}
-	sprintf(info->name, "UAC2 %d", info->channel);
+		sprintf(info->name, "Out %ld", info->channel + 1);
 	return ASE_OK;
 }
 
@@ -628,86 +555,38 @@ ASIOError AsioUAC2::getChannelInfo (ASIOChannelInfo *info)
 ASIOError AsioUAC2::createBuffers (ASIOBufferInfo *bufferInfos, ASIOInt32 numChannels,
 	ASIOInt32 bufferSize, ASIOCallbacks *callbacks)
 {
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::createBuffers() begin numChannels = %d\n", numChannels);
-#endif
-
-	ASIOBufferInfo *info = bufferInfos;
-	long i;
-	bool notEnoughMem = false;
-
-	activeInputs = 0;
-	activeOutputs = 0;
-	blockFrames = bufferSize;
-	for (i = 0; i < numChannels; i++, info++)
-	{
-		if (info->isInput)
-		{
-			if (info->channelNum < 0 || info->channelNum >= m_NumInputs)
-				goto error;
-			inMap[activeInputs] = info->channelNum;
-			inputBuffers[activeInputs] = new char[m_inputSampleSize * blockFrames * 2];	// double buffer
-			memset(inputBuffers[activeInputs], 0, blockFrames * 2 * m_inputSampleSize);
-
-#ifdef _ENABLE_TRACE
-			debugPrintf("ASIOUAC: AsioUAC2::createBuffers() Buffer for input channel %d allocated with size %d\n", activeInputs, (int)blockFrames * 2 * m_inputSampleSize);
-#endif
-			if (inputBuffers[activeInputs])
-			{
-				info->buffers[0] = inputBuffers[activeInputs];
-				info->buffers[1] = inputBuffers[activeInputs] + m_inputSampleSize * blockFrames;
-			}
-			else
-			{
-				info->buffers[0] = info->buffers[1] = 0;
-				notEnoughMem = true;
-			}
-			activeInputs++;
-			if (activeInputs > m_NumInputs)
-				goto error;
-		}
-		else	// output			
-		{
-			if (info->channelNum < 0 || info->channelNum >= m_NumOutputs)
-				goto error;
-			outMap[activeOutputs] = info->channelNum;
-			outputBuffers[activeOutputs] = new char[m_outputSampleSize * blockFrames * 2];	// double buffer
-			memset(outputBuffers[activeOutputs], 0, blockFrames * 2 * m_outputSampleSize);
-#ifdef _ENABLE_TRACE
-			debugPrintf("ASIOUAC: AsioUAC2::createBuffers() Buffer for output channel %d allocated with size %d\n", activeOutputs, (int)blockFrames * 2 * m_outputSampleSize);
-#endif
-			if (outputBuffers[activeOutputs])
-			{
-				info->buffers[0] = outputBuffers[activeOutputs];
-				info->buffers[1] = outputBuffers[activeOutputs] + m_outputSampleSize * blockFrames;
-			}
-			else
-			{
-				info->buffers[0] = info->buffers[1] = 0;
-				notEnoughMem = true;
-			}
-			activeOutputs++;
-			if (activeOutputs > m_NumOutputs)
-			{
-				activeOutputs--;
-				disposeBuffers();
-				return ASE_InvalidParameter;
-			}
-		}
-	}		
-	if (notEnoughMem)
-	{
+	if (!m_initialized)
+		return ASE_NotPresent;
+	if (m_buffersCreated)
 		disposeBuffers();
-		return ASE_NoMemory;
+	if (bufferSize < kMinBlock || bufferSize > kMaxBlock || !callbacks)
+		return ASE_InvalidMode;
+
+	blockFrames = bufferSize;
+	m_outBuffers.assign(m_numOutputs, (char*)NULL);
+	ASIOBufferInfo *info = bufferInfos;
+	for (long i = 0; i < numChannels; i++, info++)
+	{
+		if (info->isInput || info->channelNum < 0 || info->channelNum >= m_numOutputs || m_outBuffers[info->channelNum])
+		{
+			Log("createBuffers: refused channel %ld (%s)", info->channelNum, info->isInput ? "input" : "output");
+			disposeBuffers();
+			return ASE_InvalidParameter;
+		}
+		size_t bytes = (size_t)m_sampleBytes * blockFrames * 2;   // double buffer
+		char* buf = new char[bytes];
+		memset(buf, 0, bytes);
+		m_outBuffers[info->channelNum] = buf;
+		info->buffers[0] = buf;
+		info->buffers[1] = buf + m_sampleBytes * blockFrames;
 	}
 
+	m_staging.assign((size_t)blockFrames * FrameBytes(), 0);
+
 	this->callbacks = callbacks;
-	if (callbacks->asioMessage (kAsioSupportsTimeInfo, 0, 0, 0))
+	if (callbacks->asioMessage && callbacks->asioMessage (kAsioSupportsTimeInfo, 0, 0, 0))
 	{
 		timeInfoMode = true;
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::createBuffers() timeInfoMode = true\n");
-#endif
 		asioTime.timeInfo.speed = 1.;
 		asioTime.timeInfo.systemTime.hi = asioTime.timeInfo.systemTime.lo = 0;
 		asioTime.timeInfo.samplePosition.hi = asioTime.timeInfo.samplePosition.lo = 0;
@@ -721,253 +600,55 @@ ASIOError AsioUAC2::createBuffers (ASIOBufferInfo *bufferInfos, ASIOInt32 numCha
 	else
 	{
 		timeInfoMode = false;
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: AsioUAC2::createBuffers() timeInfoMode = false\n");
-#endif
 	}
-
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::createBuffers() Create buffers with length %d OK\n", blockFrames);
-#endif
-
-	m_BufferSwitchEvent = CreateEvent(NULL, FALSE, FALSE, NULL);
-
+	m_buffersCreated = true;
+	Log("createBuffers: %ld channels, %ld frames, %s", numChannels, blockFrames, timeInfoMode ? "time info" : "plain bufferSwitch");
 	return ASE_OK;
-
-error:
-	disposeBuffers();
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::createBuffers() Create buffers with length %d failed!\n", blockFrames);
-#endif
-	return ASE_InvalidParameter;
 }
 
 //---------------------------------------------------------------------------------------------
 ASIOError AsioUAC2::disposeBuffers()
 {
-	long i;
-	
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::disposeBuffers()\n");
-#endif
-	callbacks = 0;
 	stop();
-#ifndef NO_INPUTS
-	for (i = 0; i < activeInputs; i++)
-		delete inputBuffers[i];
-	activeInputs = 0;
-#endif
-	for (i = 0; i < activeOutputs; i++)
-		delete outputBuffers[i];
-	activeOutputs = 0;
-
-	if(m_BufferSwitchEvent)
-		CloseHandle(m_BufferSwitchEvent);
-	m_BufferSwitchEvent = NULL;
-	
+	for (size_t i = 0; i < m_outBuffers.size(); i++)
+		delete[] m_outBuffers[i];
+	m_outBuffers.clear();
+	callbacks = NULL;
+	m_buffersCreated = false;
 	return ASE_OK;
 }
 
 //---------------------------------------------------------------------------------------------
 ASIOError AsioUAC2::controlPanel()
 {
-	return ASE_NotPresent;
-}
-
-//---------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::future (ASIOInt32 selector, void* opt)	// !!! check properties 
-{
-/*
-	ASIOTransportParameters* tp = (ASIOTransportParameters*)opt;
-	switch (selector)
-	{
-		case kAsioEnableTimeCodeRead:	tcRead = true;	return ASE_SUCCESS;
-		case kAsioDisableTimeCodeRead:	tcRead = false;	return ASE_SUCCESS;
-		case kAsioSetInputMonitor:		return ASE_SUCCESS;	// for testing!!!
-		case kAsioCanInputMonitor:		return ASE_SUCCESS;	// for testing!!!
-		case kAsioCanTimeInfo:			return ASE_SUCCESS;
-		case kAsioCanTimeCode:			return ASE_SUCCESS;
-	}
-*/
-	return ASE_NotPresent;
-}
-
-//--------------------------------------------------------------------------------------------------------
-// private methods
-//--------------------------------------------------------------------------------------------------------
-
-//--------------------------------------------------------------------------------------------------------
-// input
-//--------------------------------------------------------------------------------------------------------
-
-//---------------------------------------------------------------------------------------------
-bool AsioUAC2::inputOpen ()
-{
-	if(!m_device)
-		return false;
-
-	m_inputSampleSize = m_device->GetADCSubslotSize();
-
-//	BSB 20140312 replicated in AsioUAC2::init
-	m_NumInputs = m_device->GetInputChannelNumber();
-
-	if(inputBuffers)
-		delete inputBuffers;
-	inputBuffers = new char*[m_NumInputs * 2];
-	if(inMap)
-		delete inMap;
-	inMap = new long[m_NumInputs];
-	for (int i = 0; i < m_NumInputs; i++)
-	{
-		inputBuffers[i] = NULL;
-		inMap[i] = 0;
-	}
-
-	if(m_inputSampleSize == 4)
-		m_device->SetADCCallback(AsioUAC2::sFillInputData4, (void*)this);
+	// No settings yet: show what the driver is doing.
+	char text[1024];
+	if (!m_initialized)
+		sprintf_s(text, "No device.\n\n%s", errorMessage);
 	else
-		if(m_inputSampleSize == 3)
-			m_device->SetADCCallback(AsioUAC2::sFillInputData3, (void*)this);
-
-	m_AsioSyncEvent = CreateEvent(NULL, FALSE, FALSE, NULL);
-
-#ifdef _ENABLE_TRACE // BSB 20140307 more debug msgs
-	debugPrintf("ASIOUAC: AsioUAC2::inputOpen() m_NumInputs = %d, m_NumOutputs = %d\n", m_NumInputs, m_NumOutputs);
-#endif
-
-	return true;
-}
-
-//---------------------------------------------------------------------------------------------
-void AsioUAC2::inputClose ()
-{
-	if(inMap)
-		delete inMap;
-	if(inputBuffers)
-		delete inputBuffers;
-	if(m_AsioSyncEvent)
-		CloseHandle(m_AsioSyncEvent);
-	m_NumInputs = 0;
-	inMap = NULL;
-	inputBuffers = NULL;
-	m_AsioSyncEvent = NULL;
-
-#ifdef _ENABLE_TRACE // BSB 20140307 more debug msgs
-	debugPrintf("ASIOUAC: AsioUAC2::inputClose()\n");
-#endif
-
-}
-
-//---------------------------------------------------------------------------------------------
-void AsioUAC2::input()
-{
-}
-
-//------------------------------------------------------------------------------------------------------------------
-// output
-//------------------------------------------------------------------------------------------------------------------
-
-//---------------------------------------------------------------------------------------------
-bool AsioUAC2::outputOpen()
-{
-
-#ifdef _ENABLE_TRACE // BSB 20140307 more debug msgs
-	debugPrintf("ASIOUAC: AsioUAC2::outputOpen()\n");
-#endif
-
-	if(!m_device)
-		return false;
-
-	m_outputSampleSize = m_device->GetDACSubslotSize();
-
-//	BSB 20140312 replicated in AsioUAC2::init
-	m_NumOutputs = m_device->GetOutputChannelNumber();
-
-	if(outputBuffers)
-		delete outputBuffers;
-	outputBuffers = new char*[m_NumOutputs * 2];
-	if(outMap)
-		delete outMap;
-	outMap = new long[m_NumOutputs];
-	for (int i = 0; i < m_NumOutputs; i++)
 	{
-		outputBuffers[i] = NULL;
-		outMap[i] = 0;
-	}
-	if(m_outputSampleSize == 4)
-		m_device->SetDACCallback(AsioUAC2::sFillOutputData4, (void*)this);
-	else
-		if(m_outputSampleSize == 3)
-			m_device->SetDACCallback(AsioUAC2::sFillOutputData3, (void*)this);
-
-#ifdef _ENABLE_TRACE // BSB 20140307 more debug msgs
-	debugPrintf("ASIOUAC: AsioUAC2::outputOpen() m_NumInputs = %d, m_NumOutputs = %d\n", m_NumInputs, m_NumOutputs);
-#endif
-
-
-	return true;
-}
-
-//---------------------------------------------------------------------------------------------
-void AsioUAC2::outputClose()
-{
-
-#ifdef _ENABLE_TRACE // BSB 20140307 more debug msgs
-	debugPrintf("ASIOUAC: AsioUAC2::outputClose()\n");
-#endif
-
-	if(outMap)
-		delete outMap;
-	if(outputBuffers)
-		delete outputBuffers;
-	m_NumOutputs = 0;
-	outMap = NULL;
-	outputBuffers = NULL;
-}
-
-//---------------------------------------------------------------------------------------------
-void AsioUAC2::output()
-{
-}
-
-//---------------------------------------------------------------------------------------------
-void AsioUAC2::bufferSwitch()
-{
-	if (started && callbacks && !m_StopInProgress)
-	{
-		getNanoSeconds(&theSystemTime);			// latch system time
-		input();
-		output();
-		samplePosition += blockFrames;
-
-		if (timeInfoMode)
-			bufferSwitchX ();
+		int n = sprintf_s(text, "%s\n%04X:%04X, %s, driver %s\n\nInterface %u alt %u: %u channels, %u-bit in %u-byte slots\n"
+			"Sample rate %.0f Hz, buffer %ld frames\n",
+			m_dev.Info().description.c_str(), m_dev.Info().vid, m_dev.Info().pid, uac2::SpeedName(m_dev.Speed()),
+			m_dev.Info().service.c_str(), m_plan.alt->interfaceNumber, m_plan.alt->alternateSetting,
+			m_plan.alt->nrChannels, m_plan.alt->bitResolution, m_plan.alt->subslotSize, sampleRate, blockFrames);
+		if (m_started)
+		{
+			uac2::StreamStats s = m_stream.Stats();
+			sprintf_s(text + n, sizeof(text) - n, "\nPlaying. Feedback %.3f Hz\nUnderruns: ring %ld, USB queue %u\n"
+				"Packet errors %u, transfer errors %u\n", s.feedbackHz, m_ringUnderruns, s.underruns, s.packetErrors, s.transferErrors);
+		}
 		else
-			//callbacks->bufferSwitch (toggle, ASIOFalse);
-			callbacks->bufferSwitch (toggle, ASIOTrue);
-
-		toggle = toggle ? 0 : 1;
-#ifdef _ENABLE_TRACE
-		//debugPrintf("ASIOUAC: Buffer switched to %d, samplePosition %d, blockFrames %d", toggle, (int)samplePosition, blockFrames);
-#endif
+			sprintf_s(text + n, sizeof(text) - n, "\nStopped.\n");
 	}
-	SetEvent(m_BufferSwitchEvent);
+	MessageBoxA(NULL, text, driverDescriptionLong, MB_OK | MB_ICONINFORMATION);
+	return ASE_OK;
 }
 
 //---------------------------------------------------------------------------------------------
-// asio2 buffer switch
-void AsioUAC2::bufferSwitchX()
+ASIOError AsioUAC2::future (ASIOInt32 selector, void* opt)
 {
-	getSamplePosition (&asioTime.timeInfo.samplePosition, &asioTime.timeInfo.systemTime);
-	long offset = toggle ? blockFrames : 0;
-	if (tcRead)
-	{	// Create a fake time code, which is 10 minutes ahead of the card's sample position
-		// Please note that for simplicity here time code will wrap after 32 bit are reached
-		asioTime.timeCode.timeCodeSamples.lo = asioTime.timeInfo.samplePosition.lo + 600.0 * sampleRate;
-		asioTime.timeCode.timeCodeSamples.hi = 0;
-	}
-	callbacks->bufferSwitchTimeInfo (&asioTime, toggle, ASIOFalse);
-	asioTime.timeInfo.flags &= ~(kSampleRateChanged | kClockSourceChanged);
+	return ASE_NotPresent;
 }
 
 //---------------------------------------------------------------------------------------------
@@ -976,227 +657,103 @@ ASIOError AsioUAC2::outputReady()
 	return ASE_NotPresent;
 }
 
-void AsioUAC2::DeviceNotify(int reason)
+//---------------------------------------------------------------------------------------------
+void AsioUAC2::RequestReset(const char* why)
 {
-#ifdef _ENABLE_TRACE
-	debugPrintf("ASIOUAC: AsioUAC2::DeviceNotify() reason: %d, callback enabled=%d\n", reason, (int)callbacks != NULL);
-#endif
-	if(callbacks)
-		callbacks->asioMessage(kAsioResetRequest, 0, NULL, NULL);
+	if (InterlockedExchange(&m_resetRequested, 1))
+		return;
+	Log("asking the host to reset the driver: %s", why);
+	if (callbacks && callbacks->asioMessage && callbacks->asioMessage(kAsioSelectorSupported, kAsioResetRequest, 0, 0))
+		callbacks->asioMessage(kAsioResetRequest, 0, 0, 0);
 }
 
-struct ThreeByteSample
+//---------------------------------------------------------------------------------------------
+// The streaming thread: takes the frames of one USB transfer out of the ring.
+void AsioUAC2::Render(void* context, unsigned char* dst, int frames, const uac2::PlaybackFormat& format)
 {
-	UCHAR sample[3];
-	ThreeByteSample(int val = 0)
+	AsioUAC2* self = (AsioUAC2*)context;
+	size_t want = (size_t)frames * format.FrameBytes();
+	size_t got = self->m_ring.Read(dst, want);
+	if (got < want)
 	{
-		UCHAR *ptrVal = (UCHAR *)&val;
-		sample[0] = *(ptrVal);
-		sample[1] = *(ptrVal+1);
-		sample[2] = *(ptrVal+2);
+		memset(dst + got, 0, want - got);
+		if (self->m_primed)
+			InterlockedIncrement(&self->m_ringUnderruns);
 	}
-/*
-	operator int()const
-	{
-		return (sample[0]) + (sample[1] << 8) + (sample[2] << 16);
-	}
-*/
-};
+	SetEvent(self->m_wake);
+}
 
-#define FourByteSample	int
-/*
-struct FourByteSample
+//---------------------------------------------------------------------------------------------
+DWORD WINAPI AsioUAC2::AsioThreadProc(void* self)
 {
-	UCHAR sample[4];
-	FourByteSample(int val = 0)
-	{
-		sample[1] = (val >> 24) & 0xff;
-		sample[0] = (val >> 16) & 0xff;
-		sample[3] = (val >> 8) & 0xff;
-		sample[2] = (val >> 0) & 0xff;
-	}
+	((AsioUAC2*)self)->AsioLoop();
+	return 0;
+}
 
-	operator int()const
-	{
-		return (sample[0]) + (sample[1] << 8) + (sample[2] << 16) + (sample[3] << 24);
-	}
-};
-*/
-
-struct AudioSample3
+void AsioUAC2::AsioLoop()
 {
-	ThreeByteSample left;
-	ThreeByteSample right;
-};
-
-struct AudioSample4
-{
-	//int left;
-	//int right;
-	FourByteSample left;
-	FourByteSample right;
-};
-
-template <typename T_SRC, typename T_DST> void AsioUAC2::FillOutputData(UCHAR *buffer, int& len)
-{
-	if(activeOutputs == 0 || m_StopInProgress)
+	uac2::MmcssScope mmcss(true);
+	size_t blockBytes = (size_t)blockFrames * FrameBytes();
+	while (!m_threadStop)
 	{
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: Detected exit flag in output thread A!\n");
-#endif
-		len = 0;
-		return;
-	}
-	T_DST *sampleBuff = (T_DST *)buffer;
-	int sampleLength = len / sizeof(T_DST);
-#ifdef _ENABLE_TRACE
-	//debugPrintf("ASIOUAC: Fill output data with length %d, currentBufferPosition %d", sampleLength, currentOutBufferPosition);
-#endif
-
-	T_SRC *hostBuffer0 = toggle ? ((T_SRC*)outputBuffers[0]) + blockFrames : (T_SRC*)outputBuffers[0];
-	T_SRC *hostBuffer1 = toggle ? ((T_SRC*)outputBuffers[1]) + blockFrames : (T_SRC*)outputBuffers[1];
-
-	for(int i = 0; i < sampleLength; i++)
-	{
-		if(m_StopInProgress)
-		{
-#ifdef _ENABLE_TRACE
-			debugPrintf("ASIOUAC: Detected exit flag in output thread B!\n");
-#endif
-			return;
-		}
-
-		sampleBuff[i].left =  hostBuffer0[currentOutBufferPosition];
-		sampleBuff[i].right = hostBuffer1[currentOutBufferPosition];
-
-		currentOutBufferPosition ++;
-		if(currentOutBufferPosition == blockFrames)
-		{
-			currentOutBufferPosition = 0;
-			//need syncro with intput buffer
-			if(activeInputs && m_AsioSyncEvent)
-			{
-				if(WaitForSingleObject(m_AsioSyncEvent, 100) == WAIT_TIMEOUT)
-				{
-#ifdef _ENABLE_TRACE
-					debugPrintf("ASIOUAC: Waiting input buffer error C!\n");
-#endif
-					break;
-				}
-			}
-			if(m_StopInProgress)
-			{
-#ifdef _ENABLE_TRACE
-				debugPrintf("ASIOUAC: Detected exit flag in output thread D!\n");
-#endif
-				return;
-			}
-			bufferSwitch ();
-			hostBuffer0 = toggle ? ((T_SRC*)outputBuffers[0]) + blockFrames : (T_SRC*)outputBuffers[0];
-			hostBuffer1 = toggle ? ((T_SRC*)outputBuffers[1]) + blockFrames : (T_SRC*)outputBuffers[1];
-		}
+		while (!m_threadStop && m_ring.Free() >= blockBytes)
+			SwitchBuffers();
+		// Count shortfalls only once the ring has been full: the stream starts on silence.
+		if (!m_primed)
+			InterlockedExchange(&m_primed, 1);
+		CheckStream();
+		WaitForSingleObject(m_wake, 50);
 	}
 }
 
-template <typename T_SRC, typename T_DST> void AsioUAC2::FillInputData(UCHAR *buffer, int& len)
+// One host buffer switch: the host fills half `toggle`, which then goes into the ring.
+void AsioUAC2::SwitchBuffers()
 {
-	if(activeInputs == 0 || m_StopInProgress)
+	getNanoSeconds(&theSystemTime);
+	if (timeInfoMode)
 	{
-#ifdef _ENABLE_TRACE
-		debugPrintf("ASIOUAC: Detected exit disposed flag in input thread E!\n");
-#endif
-		len = 0;
-		return;
+		getSamplePosition (&asioTime.timeInfo.samplePosition, &asioTime.timeInfo.systemTime);
+		callbacks->bufferSwitchTimeInfo (&asioTime, toggle, ASIOTrue);
+		asioTime.timeInfo.flags &= ~(kSampleRateChanged | kClockSourceChanged);
 	}
-	T_SRC *sampleBuff = (T_SRC *)buffer;
-	int sampleLength = len / sizeof(T_SRC);
-#ifdef _ENABLE_TRACE
-	//debugPrintf("ASIOUAC: Fill input data with length %d, currentBufferPosition %d", sampleLength, currentInBufferPosition);
-#endif
+	else
+		callbacks->bufferSwitch (toggle, ASIOTrue);
 
-	T_DST *hostBuffer0 = toggle ? ((T_DST*)inputBuffers[0]) + blockFrames : (T_DST*)inputBuffers[0];
-	T_DST *hostBuffer1 = toggle ? ((T_DST*)inputBuffers[1]) + blockFrames : (T_DST*)inputBuffers[1];
-
-	for(int i = 0; i < sampleLength; i++)
+	size_t half = toggle ? (size_t)blockFrames * m_sampleBytes : 0;
+	unsigned char* out = &m_staging[0];
+	for (long f = 0; f < blockFrames; f++)
 	{
-		if(m_StopInProgress)
+		size_t at = half + (size_t)f * m_sampleBytes;
+		for (int c = 0; c < m_numOutputs; c++, out += m_sampleBytes)
 		{
-#ifdef _ENABLE_TRACE
-			debugPrintf("ASIOUAC: Detected exit flag in input thread F!\n");
-#endif
-		}
-		hostBuffer0[currentInBufferPosition] = sampleBuff[i].left;
-		hostBuffer1[currentInBufferPosition] = sampleBuff[i].right;
-
-		currentInBufferPosition ++;
-		if(currentInBufferPosition == blockFrames)
-		{
-			currentInBufferPosition = 0;
-			//need syncro with output buffer
-			if(activeOutputs)
-			{
-				//inform output thread
-				SetEvent(m_AsioSyncEvent);
-				//waiting switch
-				if(WaitForSingleObject(m_BufferSwitchEvent, 100) == WAIT_TIMEOUT)
-				{
-#ifdef _ENABLE_TRACE
-					debugPrintf("ASIOUAC: Waiting buffer switch error!\n");
-#endif
-					break;
-				}
-				if(m_StopInProgress)
-				{
-#ifdef _ENABLE_TRACE
-					debugPrintf("ASIOUAC: Detected exit flag in input thread G!\n");
-#endif
-					return;
-				}
-			}
+			const char* b = m_outBuffers[c];
+			if (b)
+				memcpy(out, b + at, m_sampleBytes);
 			else
-			{
-				if(m_StopInProgress)
-				{
-#ifdef _ENABLE_TRACE
-					debugPrintf("ASIOUAC: Detected exit flag in input thread H!\n");
-#endif
-					return;
-				}
-				bufferSwitch ();
-			}
-			hostBuffer0 = toggle ? ((T_DST*)inputBuffers[0]) + blockFrames : (T_DST*)inputBuffers[0];
-			hostBuffer1 = toggle ? ((T_DST*)inputBuffers[1]) + blockFrames : (T_DST*)inputBuffers[1];
+				memset(out, 0, m_sampleBytes);
 		}
 	}
+	m_ring.Write(&m_staging[0], m_staging.size());
+	samplePosition += blockFrames;
+	toggle = toggle ? 0 : 1;
 }
 
-
-void AsioUAC2::sFillOutputData3(void* context, UCHAR *buffer, int& len)
+// Logs the stream's health now and then, and asks for a reset if the device went away.
+void AsioUAC2::CheckStream()
 {
-	if(context)
-		((AsioUAC2*)context)->FillOutputData<ThreeByteSample,AudioSample3>(buffer, len);
-}
-
-void AsioUAC2::sFillInputData3(void* context, UCHAR *buffer, int& len)
-{
-	if(context)
-		((AsioUAC2*)context)->FillInputData<AudioSample3, ThreeByteSample>(buffer, len);
-}
-
-void AsioUAC2::sFillOutputData4(void* context, UCHAR *buffer, int& len)
-{
-	if(context)
-		((AsioUAC2*)context)->FillOutputData<FourByteSample,AudioSample4>(buffer, len);
-}
-
-void AsioUAC2::sFillInputData4(void* context, UCHAR *buffer, int& len)
-{
-	if(context)
-		((AsioUAC2*)context)->FillInputData<AudioSample4, FourByteSample>(buffer, len);
-}
-
-void AsioUAC2::sDeviceNotify(void* context, int reason)
-{
-	if(context)
-		((AsioUAC2*)context)->DeviceNotify(reason);
+	DWORD now = GetTickCount();
+	uac2::StreamStats s;
+	bool statsDue = now - m_lastStatsLog >= (DWORD)kStatsLogMs;
+	if (!statsDue && m_resetRequested)
+		return;
+	s = m_stream.Stats();
+	if (statsDue)
+	{
+		m_lastStatsLog = now;
+		m_stream.ResetFeedbackRange();
+		Log("playing: %llu frames; underruns: ring %ld, USB queue %u; packet errors %u, transfer errors %u; feedback %.3f Hz (%.3f-%.3f)",
+			s.frames, m_ringUnderruns, s.underruns, s.packetErrors, s.transferErrors, s.feedbackHz, s.feedbackMinHz, s.feedbackMaxHz);
+	}
+	if (s.failed && !m_resetRequested)
+		RequestReset(s.error.c_str());
 }
