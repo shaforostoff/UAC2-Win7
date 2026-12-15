@@ -1,0 +1,166 @@
+diff --git a/libwdi/.msvc/libwdi_dll.vcxproj b/libwdi/.msvc/libwdi_dll.vcxproj
+index 2616d84..574a50d 100644
+--- a/libwdi/.msvc/libwdi_dll.vcxproj
++++ b/libwdi/.msvc/libwdi_dll.vcxproj
+@@ -84,7 +84,7 @@
+     <PreBuildEvent>
+       <Message>Embedding binary resources</Message>
+       <Command>cd $(ProjectDir)\..
+-embedder embedded.h</Command>
++.\embedder embedded.h</Command>
+     </PreBuildEvent>
+     <ClCompile>
+       <Optimization>Disabled</Optimization>
+@@ -109,7 +109,7 @@ embedder embedded.h</Command>
+     <PreBuildEvent>
+       <Message>Embedding binary resources</Message>
+       <Command>cd $(ProjectDir)\..
+-embedder embedded.h</Command>
++.\embedder embedded.h</Command>
+     </PreBuildEvent>
+     <ClCompile>
+       <Optimization>Disabled</Optimization>
+@@ -134,7 +134,7 @@ embedder embedded.h</Command>
+     <PreBuildEvent>
+       <Message>Embedding binary resources</Message>
+       <Command>cd $(ProjectDir)\..
+-embedder embedded.h</Command>
++.\embedder embedded.h</Command>
+     </PreBuildEvent>
+     <ClCompile>
+       <Optimization>MinSpace</Optimization>
+@@ -158,7 +158,7 @@ embedder embedded.h</Command>
+     <PreBuildEvent>
+       <Message>Embedding binary resources</Message>
+       <Command>cd $(ProjectDir)\..
+-embedder embedded.h</Command>
++.\embedder embedded.h</Command>
+     </PreBuildEvent>
+     <ClCompile>
+       <Optimization>MinSpace</Optimization>
+@@ -213,9 +213,6 @@ embedder embedded.h</Command>
+       <Project>{792d44d5-28a7-4eb3-b84b-8021fe3189f9}</Project>
+       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+     </ProjectReference>
+-    <ProjectReference Include="installer_arm64.vcxproj">
+-      <Project>{6ac16f78-f266-4ae0-bd63-550a55f54c15}</Project>
+-    </ProjectReference>
+     <ProjectReference Include="installer_x64.vcxproj">
+       <Project>{e5a56ee0-182f-470f-8cdc-8c1b7b86ee26}</Project>
+       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+diff --git a/libwdi/.msvc/libwdi_static.vcxproj b/libwdi/.msvc/libwdi_static.vcxproj
+index ca3be11..cab59c7 100644
+--- a/libwdi/.msvc/libwdi_static.vcxproj
++++ b/libwdi/.msvc/libwdi_static.vcxproj
+@@ -84,7 +84,7 @@
+     <PreBuildEvent>
+       <Message>Embedding binary resources</Message>
+       <Command>cd $(ProjectDir)\..
+-embedder embedded.h</Command>
++.\embedder embedded.h</Command>
+     </PreBuildEvent>
+     <ClCompile>
+       <AdditionalIncludeDirectories>..\..\msvc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+@@ -106,7 +106,7 @@ embedder embedded.h</Command>
+     <PreBuildEvent>
+       <Message>Embedding binary resources</Message>
+       <Command>cd $(ProjectDir)\..
+-embedder embedded.h</Command>
++.\embedder embedded.h</Command>
+     </PreBuildEvent>
+     <ClCompile>
+       <AdditionalIncludeDirectories>..\..\msvc;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+@@ -128,7 +128,7 @@ embedder embedded.h</Command>
+     <PreBuildEvent>
+       <Message>Embedding binary resources</Message>
+       <Command>cd $(ProjectDir)\..
+-embedder embedded.h</Command>
++.\embedder embedded.h</Command>
+     </PreBuildEvent>
+     <ClCompile>
+       <Optimization>MinSpace</Optimization>
+@@ -149,7 +149,7 @@ embedder embedded.h</Command>
+     <PreBuildEvent>
+       <Message>Embedding binary resources</Message>
+       <Command>cd $(ProjectDir)\..
+-embedder embedded.h</Command>
++.\embedder embedded.h</Command>
+     </PreBuildEvent>
+     <ClCompile>
+       <Optimization>MinSpace</Optimization>
+@@ -202,9 +202,6 @@ embedder embedded.h</Command>
+       <Project>{792d44d5-28a7-4eb3-b84b-8021fe3189f9}</Project>
+       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+     </ProjectReference>
+-    <ProjectReference Include="installer_arm64.vcxproj">
+-      <Project>{6ac16f78-f266-4ae0-bd63-550a55f54c15}</Project>
+-    </ProjectReference>
+     <ProjectReference Include="installer_x64.vcxproj">
+       <Project>{e5a56ee0-182f-470f-8cdc-8c1b7b86ee26}</Project>
+       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+diff --git a/libwdi/embedder_files.h b/libwdi/embedder_files.h
+index 001a354..db22aa4 100644
+--- a/libwdi/embedder_files.h
++++ b/libwdi/embedder_files.h
+@@ -86,7 +86,7 @@ struct emb embeddable_fixed[] = {
+ 
+ #	if	defined(OPT_M32)
+ #		if !defined(WDK_DIR)
+-			{ 0, LIBUSBK_DIR "\\sys\\x86\\WdfCoInstaller" STR(WDF_VER) ".dll", "x86" },
++			{ 0, LIBUSBK_DIR "\\sys\\x86\\WdfCoInstaller0" STR(WDF_VER) ".dll", "x86" },
+ #		endif	// WDK_DIR
+ 		{ 0, LIBUSBK_DIR "\\sys\\x86\\libusbK.sys", "x86" },
+ 		{ 0, LIBUSBK_DIR "\\dll\\x86\\libusbK.dll", "x86" },
+@@ -103,7 +103,7 @@ struct emb embeddable_fixed[] = {
+ 
+ #	if defined(OPT_M64)
+ #		if !defined(WDK_DIR)
+-			{ 0, LIBUSBK_DIR "\\sys\\amd64\\WdfCoInstaller" STR(WDF_VER) ".dll", "amd64" },
++			{ 0, LIBUSBK_DIR "\\sys\\amd64\\WdfCoInstaller0" STR(WDF_VER) ".dll", "amd64" },
+ #		endif	// WDK_DIR
+ 		{ 0, LIBUSBK_DIR "\\sys\\amd64\\libusbK.sys", "amd64" },
+ 		{ 0, LIBUSBK_DIR "\\dll\\amd64\\libusbK.dll", "amd64" },
+diff --git a/msvc/config.h b/msvc/config.h
+index c44d377..6fbbec3 100644
+--- a/msvc/config.h
++++ b/msvc/config.h
+@@ -22,12 +22,13 @@
+  * NB: You must also make sure the WDF_VER, COINSTALLER_DIR and X64_DIR
+  * match your WinUSB redist directories.
+  */
+-#ifndef WDK_DIR
++// UAC2-Win7: libusbK only, no WinUSB, so no WDK
++#if 0
+ #define WDK_DIR "C:/Program Files (x86)/Windows Kits/8.0"
+ #endif
+ 
+ /* WDK WDF coinstaller version */
+-#define WDF_VER 1011
++#define WDF_VER 1009	// UAC2-Win7: libusbK 3.0.7 ships the KMDF 1.9 coinstaller
+ 
+ /* CoInstaller subdirectory for WinUSB redist files ("winusb" or "wdf") */
+ #define COINSTALLER_DIR "wdf"
+@@ -36,13 +37,10 @@
+ #define X64_DIR "x64"
+ 
+ /* embed libusb0 driver files from the following location */
+-#ifndef LIBUSB0_DIR
+-#define LIBUSB0_DIR "D:/libusb-win32"
+-#endif
+ 
+ /* embed libusbK driver files from the following location */
+ #ifndef LIBUSBK_DIR
+-#define LIBUSBK_DIR "D:/libusbK/bin"
++#define LIBUSBK_DIR "..\\..\\libusbK-3.0.7"	// UAC2-Win7: laid out by Installer\\build.ps1
+ #endif
+ 
+ /* embed user defined driver files from the following location */
+@@ -57,7 +55,7 @@
+ #define OPT_M64
+ 
+ /* ARM64 support */
+-#define OPT_ARM
++// #define OPT_ARM		// UAC2-Win7: no ARM64 build tools needed
+ 
+ /* Debug message logging */
+ //#define ENABLE_DEBUG_LOGGING

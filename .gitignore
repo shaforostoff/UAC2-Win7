@@ -9,3 +9,7 @@ Release with Trace/
 x64/
 .vs/
 *.user
+
+# Installer build (Installer\build.ps1)
+/Installer/build/
+/Installer/Output/

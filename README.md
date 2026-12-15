@@ -32,7 +32,7 @@ is too much for live monitoring.
 
 ## Setting it up for foobar2000 on Windows 7
 
-You need administrator rights for steps 2 and 3, once.
+You need administrator rights for step 2, once.
 
 ### 1. Put the device in UAC2 mode
 
@@ -40,41 +40,51 @@ Some devices start in UAC1 mode, which Windows 7 plays to with its own driver. I
 switch it to UAC2 (on the KA11, as its manual describes). In Device Manager a UAC2 device then
 shows up without a driver, usually under "Other devices".
 
-### 2. Bind the device's audio interface to libusbK with Zadig
+### 2. Run the installer
 
-1. Download [Zadig](https://zadig.akeo.ie/) and run it.
-2. Choose **Options → List All Devices**.
-3. In the list, pick your device's **audio** interface. A composite device lists one entry per
-   interface, for example "FIIO KA11 (Interface 0)" and "FIIO KA11 (Interface 1)":
-   - Pick the one with no driver (Zadig shows "(NONE)" as its current driver), not the one already
-     on **HidUsb** or another Windows driver. On the KA11 it is **Interface 1**.
-   - If you are not sure, `uac2probe hub` (below) shows which interfaces hold the audio function.
-4. Choose **libusbK** as the target driver and click **Install Driver** (or **Replace Driver**).
+Plug the device in, then run `UAC2-Win7-<version>-setup.exe`. It:
 
-Zadig also puts `libusbK.dll` into `C:\Windows\System32` (and `SysWOW64`), where the ASIO driver
-finds it. Leave any HID interface (volume buttons) on its Windows driver.
+- installs the ASIO driver for 32-bit players and, on 64-bit Windows, for 64-bit players too;
+- with **Bind connected UAC2 devices to libusbK** ticked, gives the audio interface of every
+  connected UAC2 device that has no driver yet the libusbK driver, which the ASIO driver talks to.
+  Other interfaces, such as volume buttons, keep their Windows drivers, and devices that already
+  have a driver are left alone.
 
-### 3. Install the ASIO driver
+The binding step is `uac2bind`, built on [libwdi](https://github.com/pbatard/libwdi), the library
+inside Zadig. Like Zadig, it signs the driver package with a certificate it creates on this PC,
+and adds that certificate to the PC's trusted root and trusted publisher stores. The certificate's
+private key is deleted as soon as the package is signed, so it cannot sign anything else.
 
-Copy the driver files to a folder that stays put, for example `C:\Program Files\UAC2-Win7`:
+A device plugged in later, or one that was not in UAC2 mode, can be bound from the Start menu:
+**UAC2-Win7 → Bind a UAC2 device to libusbK**.
 
-- `asiouac2.dll`, the 32-bit driver, for 32-bit players such as foobar2000 1.x;
-- `asiouac264.dll`, the 64-bit driver, for 64-bit players.
+### Without the installer
 
-Then register them from a command prompt run as administrator:
+The same can be done by hand.
 
-```bat
-cd "C:\Program Files\UAC2-Win7"
-%windir%\SysWOW64\regsvr32 asiouac2.dll
-%windir%\System32\regsvr32 asiouac264.dll
-```
+1. Bind the device's audio interface to libusbK with [Zadig](https://zadig.akeo.ie/):
+   - Choose **Options → List All Devices**.
+   - Pick your device's **audio** interface. A composite device lists one entry per interface,
+     for example "FIIO KA11 (Interface 0)" and "FIIO KA11 (Interface 1)". Pick the one with no
+     driver (Zadig shows "(NONE)"), not the one on **HidUsb** or another Windows driver. On the
+     KA11 it is **Interface 1**. `uac2probe hub` (below) shows which interfaces hold the audio
+     function.
+   - Choose **libusbK** as the target driver and click **Install Driver**.
 
-On 32-bit Windows, register `asiouac2.dll` with `%windir%\System32\regsvr32` and skip the 64-bit
-one. Either way, both appear to ASIO hosts as **ASIO USB Audio Class 2 Driver**.
+   Zadig also puts `libusbK.dll` into `C:\Windows\System32` (and `SysWOW64`), where the ASIO
+   driver finds it.
+2. Copy `asiouac2.dll` (32-bit) and `asiouac264.dll` (64-bit) to a folder that stays put, and
+   register them from a command prompt run as administrator:
 
-To remove the driver, run the same commands with `/u` before the file name, then delete the files.
+   ```bat
+   %windir%\SysWOW64\regsvr32 asiouac2.dll
+   %windir%\System32\regsvr32 asiouac264.dll
+   ```
 
-### 4. Set up foobar2000
+   On 32-bit Windows, register `asiouac2.dll` with `%windir%\System32\regsvr32` and skip the
+   64-bit one. To remove them, run the same commands with `/u` before the file name.
+
+### 3. Set up foobar2000
 
 1. foobar2000 1.x needs its ASIO output component, `foo_out_asio`, from the foobar2000
    components page. Install it through **Preferences → Components → Install…** and restart
@@ -86,8 +96,20 @@ To remove the driver, run the same commands with `/u` before the file name, then
 Keep foobar2000's volume at 0 dB for bit-perfect output, and set the level on the device or the
 amplifier instead.
 
-If the device is not listed, restart foobar2000 after registering the driver. If it is listed but
+If the device is not listed, restart foobar2000 after installing the driver. If it is listed but
 nothing plays, see the next section.
+
+### Removing it
+
+Uninstall **UAC2-Win7** from **Control Panel → Programs and Features**. That removes the ASIO
+driver and the tools. It leaves the devices on libusbK and the certificates in place, since other
+software may use them too. To undo those as well:
+
+- In Device Manager, right-click the device's audio interface (under **libusbK USB Devices**),
+  choose **Uninstall**, and tick **Delete the driver software for this device**.
+- In `certmgr.msc` (run as administrator, **Local Computer**), delete the certificates named
+  `USB\VID_…&PID_…&MI_… (libwdi autogenerated)` from **Trusted Root Certification Authorities**
+  and **Trusted Publishers**.
 
 ## When something goes wrong
 
@@ -112,12 +134,15 @@ then **Configure**) shows the device, the format and the counts so far.
 
 ### Tools
 
-These are command-line tools for checking a device without a player. Each needs `libusbK.dll`
+The installer puts these command-line tools in its `tools` folder. Each needs `libusbK.dll`
 (installed by Zadig, or next to the exe).
 
 - **`uac2probe hub [VID:PID]`** reads a device's descriptors through the USB hub, whatever its
   driver, and shows its audio functions, interfaces, formats and rates. Run it before Zadig, to
   see which interface to bind. `uac2probe usb` asks the device's clock (needs libusbK).
+- **`uac2bind list`** shows the UAC2 audio functions and their drivers; **`uac2bind install`**
+  binds those that have none (run as administrator). The installer and its Start menu shortcut
+  use it.
 - **`uac2play [VID:PID] [--rate HZ] [--seconds N]`** plays a test tone straight through libusbK,
   without ASIO, and prints the stream's state every second. `uac2play --help` lists all its
   options.
@@ -149,18 +174,33 @@ The driver ends up in `Driver\Release\bin\asiouac2.dll` (Win32) and
 `Driver\Release\bin64\asiouac264.dll` (x64). The older projects still name the Visual Studio
 2012 toolset, hence the overrides.
 
+To build the installer, also install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and Git,
+then run:
+
+```bat
+powershell -ExecutionPolicy Bypass -File Installer\build.ps1 -Version 0.3.0
+```
+
+It downloads libwdi 1.5.1 and checks its SHA-256, applies `Installer\libwdi\libwdi-1.5.1.patch`
+(see `Installer\libwdi\README.md`), builds everything above plus `uac2bind`, and writes
+`Installer\Output\UAC2-Win7-<version>-setup.exe`.
+
 ## Layout
 
 | Folder | What it is |
 | --- | --- |
 | `uaclib` | The UAC2 library: descriptor parser, libusbK device access, the playback stream engine, the ring buffer. |
 | `Driver` | The ASIO driver. |
-| `uac2probe`, `uac2play`, `asiotest` | The tools above. |
+| `uac2probe`, `uac2play`, `uac2bind`, `asiotest` | The tools above. |
+| `Installer` | The installer: `build.ps1`, the Inno Setup script and the libwdi patch. |
 | `testdata` | Descriptor dumps of tested devices, used by the parser's tests. |
-| `WidgetTest`, `WidgetControl`, `dump2wav`, `Installer`, `DriverPackages` | Left from Win-Widget, not yet updated for UAC2-Win7. |
+| `DriverPackages` | The libusbK 3.0.7 driver files, which the installer embeds. |
+| `WidgetTest`, `WidgetControl`, `dump2wav` | Left from Win-Widget, not yet updated for UAC2-Win7. |
 
 ## History and licence
 
 This project is a fork of [Win-Widget](http://code.google.com/p/sdr-widget/), the Windows
 software for the Audio-Widget and SDR-Widget by Nikolay Kovbasa and others, whose ASIO driver it
-started from. It is under the BSD licence; see `LICENSE-bsd.txt`.
+started from. It is under the BSD licence; see `LICENSE-bsd.txt`. `uac2bind` links libwdi,
+which is under the LGPL v3, and the installer ships libusbK 3.0.7; their licences are in the
+installer's `licences` folder.
