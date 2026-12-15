@@ -37,6 +37,7 @@ namespace {
 const long kMinBlock = 64;
 const long kMaxBlock = 4096;
 const int kStatsLogMs = 10000;
+const DWORD kRecoverGiveUpMs = 30000;   // then the host is asked to reset the driver
 
 // The USB transfer queue; its length adds to the output latency.
 uac2::StreamOptions StreamOptionsForDriver()
@@ -145,9 +146,10 @@ AsioUAC2::AsioUAC2 (LPUNKNOWN pUnk, HRESULT *phr)
 	samplePosition(0), sampleRate(44100), m_numOutputs(0), m_sampleBytes(0), blockFrames(512), toggle(0),
 	timeInfoMode(false), tcRead(false), m_buffersCreated(false), m_started(false),
 	m_asioThread(NULL), m_asioThreadId(0), m_wake(NULL), m_threadStop(0), m_primed(0), m_ringUnderruns(0),
-	m_resetRequested(0), m_lastStatsLog(0)
+	m_resetRequested(0), m_recoveries(0), m_lastStatsLog(0)
 {
 	InitializeCriticalSection(&m_logLock);
+	InitializeCriticalSection(&m_devLock);
 	memset(&asioTime, 0, sizeof(asioTime));
 	theSystemTime.lo = theSystemTime.hi = 0;
 	errorMessage[0] = 0;
@@ -164,6 +166,7 @@ AsioUAC2::~AsioUAC2 ()
 	m_dev.Close();
 	if (m_wake)
 		CloseHandle(m_wake);
+	DeleteCriticalSection(&m_devLock);
 	DeleteCriticalSection(&m_logLock);
 }
 
@@ -346,6 +349,25 @@ ASIOError AsioUAC2::start()
 	m_resetRequested = 0;
 	m_threadStop = 0;
 	m_lastStatsLog = GetTickCount();
+	m_recoveries = 0;
+
+	// A recovery that did not finish may have left the device closed.
+	if (!m_dev.IsOpen() || !m_plan.alt)
+	{
+		uac2::StreamPlan plan;
+		if (!m_dev.Reopen() || !ChoosePlan((unsigned)sampleRate, plan))
+		{
+			SetError("the device is not available: %s", m_dev.LastError().c_str());
+			return ASE_HWMalfunction;
+		}
+		if (plan.alt->nrChannels != m_numOutputs || plan.alt->subslotSize != m_sampleBytes)
+		{
+			SetError("the device came back with another format");
+			return ASE_HWMalfunction;
+		}
+		m_plan = plan;
+		Log("start: reopened the device");
+	}
 
 	// USB first: it starts with silence until the ASIO thread has filled the ring.
 	if (!m_stream.Start(m_dev, m_plan, (unsigned)sampleRate, Render, this, StreamOptionsForDriver()))
@@ -385,14 +407,17 @@ ASIOError AsioUAC2::stop()
 {
 	if (!m_started)
 		return ASE_OK;
-	m_stream.Stop();
+	// The ASIO thread first: it may be recovering the stream. The ring stops being refilled, so
+	// shortfalls from here on are not underruns.
+	InterlockedExchange(&m_primed, 0);
 	StopThread();
+	m_stream.Stop();
 	uac2::StreamStats s = m_stream.Stats();
 	m_started = false;
-	Log("stop: %llu frames sent; underruns: ring %ld, USB queue %u; packet errors %u, transfer errors %u; "
-		"feedback %.3f Hz (%.3f-%.3f), %u values, %u rejected%s%s",
+	Log("stop: %llu frames sent since the last (re)start; underruns: ring %ld, USB queue %u; packet errors %u, transfer errors %u; "
+		"feedback %.3f Hz (%.3f-%.3f), %u values, %u rejected; %ld recoveries%s%s",
 		s.frames, m_ringUnderruns, s.underruns, s.packetErrors, s.transferErrors, s.feedbackHz, s.feedbackMinHz,
-		s.feedbackMaxHz, s.feedbackValues, s.feedbackRejected, s.failed ? "; stream failed: " : "", s.failed ? s.error.c_str() : "");
+		s.feedbackMaxHz, s.feedbackValues, s.feedbackRejected, m_recoveries, s.failed ? "; stream failed: " : "", s.failed ? s.error.c_str() : "");
 	return ASE_OK;
 }
 
@@ -440,7 +465,10 @@ ASIOError AsioUAC2::canSampleRate (ASIOSampleRate rate)
 		return ASE_NotPresent;
 	unsigned hz = (unsigned)(rate + 0.5);
 	uac2::StreamPlan plan;
-	return RateSupported(hz) && ChoosePlan(hz, plan) ? ASE_OK : ASE_NoClock;
+	EnterCriticalSection(&m_devLock);
+	bool ok = RateSupported(hz) && ChoosePlan(hz, plan);
+	LeaveCriticalSection(&m_devLock);
+	return ok ? ASE_OK : ASE_NoClock;
 }
 
 //------------------------------------------------------------------------------------------
@@ -458,19 +486,28 @@ ASIOError AsioUAC2::setSampleRate (ASIOSampleRate rate)
 	if (!m_initialized)
 		return ASE_NotPresent;
 	unsigned hz = (unsigned)(rate + 0.5);
+	if (m_started && hz == (unsigned)sampleRate)
+		return ASE_OK;   // nothing to change; a recovery may own the device right now
 	uac2::StreamPlan plan;
-	if (!RateSupported(hz) || !ChoosePlan(hz, plan))
+	EnterCriticalSection(&m_devLock);
+	bool supported = RateSupported(hz) && ChoosePlan(hz, plan);
+	LeaveCriticalSection(&m_devLock);
+	if (!supported)
 	{
 		Log("setSampleRate %u Hz: not supported", hz);
 		return ASE_NoClock;
 	}
-	if (hz == (unsigned)sampleRate && plan.alt == m_plan.alt)
+	if (!m_started && hz == (unsigned)sampleRate && plan.alt == m_plan.alt)
 		return ASE_OK;
 
-	bool formatChanged = plan.alt->subslotSize != m_plan.alt->subslotSize || plan.alt->nrChannels != m_plan.alt->nrChannels;
 	bool wasStarted = m_started;
 	if (wasStarted)
-		stop();
+	{
+		stop();   // also ends any recovery, so the device and plan are ours from here on
+		if (!ChoosePlan(hz, plan))
+			return ASE_NoClock;
+	}
+	bool formatChanged = plan.alt->subslotSize != m_sampleBytes || plan.alt->nrChannels != m_numOutputs;
 	Log("setSampleRate: %.0f -> %u Hz, interface %u alt %u", sampleRate, hz, plan.alt->interfaceNumber, plan.alt->alternateSetting);
 	m_plan = plan;
 	sampleRate = hz;
@@ -628,7 +665,8 @@ ASIOError AsioUAC2::controlPanel()
 {
 	// No settings yet: show what the driver is doing.
 	char text[1024];
-	if (!m_initialized)
+	EnterCriticalSection(&m_devLock);
+	if (!m_initialized || !m_plan.alt)
 		sprintf_s(text, "No device.\n\n%s", errorMessage);
 	else
 	{
@@ -641,11 +679,12 @@ ASIOError AsioUAC2::controlPanel()
 		{
 			uac2::StreamStats s = m_stream.Stats();
 			sprintf_s(text + n, sizeof(text) - n, "\nPlaying. Feedback %.3f Hz\nUnderruns: ring %ld, USB queue %u\n"
-				"Packet errors %u, transfer errors %u\n", s.feedbackHz, m_ringUnderruns, s.underruns, s.packetErrors, s.transferErrors);
+				"Packet errors %u, transfer errors %u\nRecoveries %ld\n", s.feedbackHz, m_ringUnderruns, s.underruns, s.packetErrors, s.transferErrors, m_recoveries);
 		}
 		else
 			sprintf_s(text + n, sizeof(text) - n, "\nStopped.\n");
 	}
+	LeaveCriticalSection(&m_devLock);
 	MessageBoxA(NULL, text, driverDescriptionLong, MB_OK | MB_ICONINFORMATION);
 	return ASE_OK;
 }
@@ -760,5 +799,46 @@ void AsioUAC2::CheckStream()
 			s.frames, m_ringUnderruns, s.underruns, s.packetErrors, s.transferErrors, s.feedbackHz, s.feedbackMinHz, s.feedbackMaxHz);
 	}
 	if (s.failed && !m_resetRequested)
-		RequestReset(s.error.c_str());
+		RecoverStream(s.error);
+}
+
+// The stream failed: a device glitch, a port reset, an unplug. Bring it back without the host:
+// restart it, then reset the port and reopen the device, then keep looking for the device once a
+// second. The host gets no bufferSwitch meanwhile, and carries on where it was. No permission is
+// needed: everything goes through the libusbK handle. After kRecoverGiveUpMs, or if the device
+// comes back with another format, the host is asked to reset the driver instead.
+void AsioUAC2::RecoverStream(const std::string& why)
+{
+	uac2::PlaybackFormat want = m_stream.Format();
+	Log("stream failed: %s; recovering", why.c_str());
+	DWORD t0 = GetTickCount();
+	for (int attempt = 0; !m_threadStop; attempt++)
+	{
+		std::string what;
+		bool formatChanged = false;
+		EnterCriticalSection(&m_devLock);
+		bool ok = uac2::RecoverPlayback(m_dev, m_stream, m_plan, want, Render, this, StreamOptionsForDriver(),
+			attempt, what, formatChanged);
+		LeaveCriticalSection(&m_devLock);
+		if (ok || attempt < 3 || attempt % 10 == 0)
+			Log("recovery attempt %d: %s", attempt + 1, what.c_str());
+		if (ok)
+		{
+			InterlockedIncrement(&m_recoveries);
+			Log("recovered after %.1f s", (GetTickCount() - t0) / 1000.0);
+			m_lastStatsLog = GetTickCount();
+			return;
+		}
+		if (formatChanged)
+		{
+			RequestReset(what.c_str());
+			return;
+		}
+		if (GetTickCount() - t0 >= kRecoverGiveUpMs)
+		{
+			RequestReset("the device did not come back within 30 s");
+			return;
+		}
+		WaitForSingleObject(m_wake, 1000);
+	}
 }

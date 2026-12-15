@@ -95,6 +95,7 @@ private:
 	void AsioLoop();
 	void SwitchBuffers();
 	void CheckStream();
+	void RecoverStream(const std::string& why);
 
 	bool RateSupported(unsigned hz) const;
 	long RingBlocks() const;
@@ -139,9 +140,11 @@ private:
 	volatile LONG m_primed;             // the ring has been filled once
 	volatile LONG m_ringUnderruns;      // Render found the ring short after priming
 	volatile LONG m_resetRequested;
+	volatile LONG m_recoveries;         // streams brought back since start
 	DWORD m_lastStatsLog;
 
 	CRITICAL_SECTION m_logLock;
+	CRITICAL_SECTION m_devLock;         // m_dev and m_plan, between host calls and a recovery
 };
 
 #endif
