@@ -38,16 +38,10 @@ const long kMinBlock = 64;
 const long kMaxBlock = 4096;
 const int kStatsLogMs = 10000;
 const DWORD kRecoverGiveUpMs = 30000;   // then the host is asked to reset the driver
-
-// The USB transfer queue; its length adds to the output latency.
-uac2::StreamOptions StreamOptionsForDriver()
-{
-	uac2::StreamOptions o;
-	o.msPerTransfer = 4;
-	o.transfers = 8;
-	o.mmcss = true;
-	return o;
-}
+// Reliability over latency: the ring holds this much more than it strictly needs, so a host that
+// is late with a buffer (Windows does stall threads for several ms) does not cause a gap.
+const int kRingSlackMs = 20;
+const double kPreferredBufferSeconds = 0.024;   // the largest power of two up to this
 
 } // namespace
 
@@ -242,12 +236,14 @@ void AsioUAC2::getErrorMessage (char *string)
 //------------------------------------------------------------------------------------------
 // The ring holds two host buffers plus room for one USB transfer. The host is asked for a buffer
 // as soon as one is free, and a transfer takes its frames all at once, so this leaves the host a
-// whole buffer period to fill each buffer, as ASIO promises.
+// whole buffer period to fill each buffer, as ASIO promises. On top of that, kRingSlackMs of
+// buffers, so a late host is covered too.
 long AsioUAC2::RingBlocks() const
 {
-	uac2::StreamOptions o = StreamOptionsForDriver();
+	uac2::StreamOptions o;
 	long transferFrames = (long)(sampleRate * o.msPerTransfer / 1000.0 + 1);
-	return 2 + (transferFrames + blockFrames - 1) / blockFrames;
+	long slackFrames = (long)(sampleRate * kRingSlackMs / 1000.0);
+	return 2 + (transferFrames + blockFrames - 1) / blockFrames + (slackFrames + blockFrames - 1) / blockFrames;
 }
 
 bool AsioUAC2::RateSupported(unsigned hz) const
@@ -370,7 +366,7 @@ ASIOError AsioUAC2::start()
 	}
 
 	// USB first: it starts with silence until the ASIO thread has filled the ring.
-	if (!m_stream.Start(m_dev, m_plan, (unsigned)sampleRate, Render, this, StreamOptionsForDriver()))
+	if (!m_stream.Start(m_dev, m_plan, (unsigned)sampleRate, Render, this))
 	{
 		SetError("cannot start streaming: %s", m_stream.LastError().c_str());
 		return ASE_HWMalfunction;
@@ -436,7 +432,7 @@ ASIOError AsioUAC2::getLatencies (ASIOInt32 *_inputLatency, ASIOInt32 *_outputLa
 {
 	if (!m_initialized)
 		return ASE_NotPresent;
-	uac2::StreamOptions o = StreamOptionsForDriver();
+	uac2::StreamOptions o;   // the engine's default USB queue, 64 ms: it adds to the output latency
 	long queued = (long)(sampleRate * o.msPerTransfer * o.transfers / 1000.0);
 	*_inputLatency = blockFrames;
 	*_outputLatency = RingBlocks() * blockFrames + queued;   // the ring is ahead of the USB queue
@@ -447,9 +443,8 @@ ASIOError AsioUAC2::getLatencies (ASIOInt32 *_inputLatency, ASIOInt32 *_outputLa
 ASIOError AsioUAC2::getBufferSize (ASIOInt32 *minSize, ASIOInt32 *maxSize,
 	ASIOInt32 *preferredSize, ASIOInt32 *granularity)
 {
-	// preferred: the largest power of two up to about 12 ms
 	long preferred = kMinBlock;
-	while (preferred * 2 <= kMaxBlock && preferred * 2 <= (long)(sampleRate * 0.012))
+	while (preferred * 2 <= kMaxBlock && preferred * 2 <= (long)(sampleRate * kPreferredBufferSeconds))
 		preferred *= 2;
 	*minSize = kMinBlock;
 	*maxSize = kMaxBlock;
@@ -817,7 +812,7 @@ void AsioUAC2::RecoverStream(const std::string& why)
 		std::string what;
 		bool formatChanged = false;
 		EnterCriticalSection(&m_devLock);
-		bool ok = uac2::RecoverPlayback(m_dev, m_stream, m_plan, want, Render, this, StreamOptionsForDriver(),
+		bool ok = uac2::RecoverPlayback(m_dev, m_stream, m_plan, want, Render, this, uac2::StreamOptions(),
 			attempt, what, formatChanged);
 		LeaveCriticalSection(&m_devLock);
 		if (ok || attempt < 3 || attempt % 10 == 0)
