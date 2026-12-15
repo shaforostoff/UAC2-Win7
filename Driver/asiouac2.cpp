@@ -28,6 +28,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <algorithm>
+#include <string>
 #include "asiouac2.h"
 
 #include "mmsystem.h"
@@ -58,12 +59,6 @@ static const double twoRaisedTo32Reciprocal = 1. / twoRaisedTo32;
 
 const char driverDescriptionLong[] = "ASIO USB Audio Class 2 Driver";
 const char driverDescriptionShort[] = "ASIO UAC2";
-// The ASIO SDK's registration finds the DLL by this name (GetModuleHandle), so it must match the file.
-#ifdef _WIN64
-const char driverDllName[] = "asiouac264.dll";
-#else
-const char driverDllName[] = "asiouac2.dll";
-#endif
 
 // class id
 // {CCB9056B-7B74-4677-8BDE-65E42ADB7A6A}
@@ -91,26 +86,64 @@ STDMETHODIMP AsioUAC2::NonDelegatingQueryInterface (REFIID riid, void ** ppv)
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 //		Register ASIO Driver
 // ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-extern LONG RegisterAsioDriver (CLSID,char *,char *,char *,char *);
-extern LONG UnregisterAsioDriver (CLSID,char *,char *);
+// Our own registration, not the ASIO SDK's register.cpp: that one frees a key name twice when it
+// removes an existing registration (findAllSubKeys hands deleteRegPath a name it has already
+// deleted), which crashes regsvr32 with heap corruption whenever the driver is registered again
+// from another folder, and on unregistering. It also showed a message box on failure, which
+// hangs a silent install. 32-bit Windows' registry redirection puts the 32-bit driver's keys
+// under Wow6432Node on 64-bit Windows by itself.
+
+static std::string ClsidString()
+{
+	WCHAR w[40];
+	char a[40];
+	StringFromGUID2(IID_ASIO_DRIVER, w, 40);
+	WideCharToMultiByte(CP_ACP, 0, w, -1, a, sizeof(a), NULL, NULL);
+	return a;
+}
+
+static LONG SetRegString(HKEY root, const std::string& path, const char* name, const std::string& value)
+{
+	HKEY key;
+	LONG rc = RegCreateKeyExA(root, path.c_str(), 0, NULL, 0, KEY_WRITE, NULL, &key, NULL);
+	if (rc != ERROR_SUCCESS)
+		return rc;
+	rc = RegSetValueExA(key, name, 0, REG_SZ, (const BYTE*)value.c_str(), (DWORD)value.size() + 1);
+	RegCloseKey(key);
+	return rc;
+}
+
+static LONG DeleteRegTree(HKEY root, const std::string& path)
+{
+	LONG rc = RegDeleteTreeA(root, path.c_str());
+	if (rc == ERROR_SUCCESS)
+		rc = RegDeleteKeyA(root, path.c_str());
+	return rc == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : rc;
+}
 
 //
 // Server registration, called on REGSVR32.EXE "the dllname.dll"
 //
 HRESULT _stdcall DllRegisterServer()
 {
-	LONG	rc;
-	char	errstr[128];
+	HMODULE self = NULL;
+	char path[MAX_PATH];
+	if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			(LPCSTR)&DllRegisterServer, &self)
+		|| !GetModuleFileNameA(self, path, sizeof(path)))
+		return HRESULT_FROM_WIN32(GetLastError());
 
-	rc = RegisterAsioDriver (IID_ASIO_DRIVER, (char*)driverDllName,(char*) driverDescriptionLong, (char*)driverDescriptionShort, "Apartment");
-
-	if (rc) {
-		memset(errstr, 0, sizeof(errstr));
-		sprintf(errstr, "Register Server failed ! (%d)", rc);
-		MessageBox(0,(LPCTSTR)errstr, (LPCTSTR)driverDescriptionLong, MB_OK);
-		return -1;
-	}
-
+	const std::string clsid = ClsidString();
+	const std::string clsidKey = "CLSID\\" + clsid;
+	const std::string asioKey = std::string("SOFTWARE\\ASIO\\") + driverDescriptionLong;
+	DeleteRegTree(HKEY_CLASSES_ROOT, clsidKey);   // whatever an older registration left there
+	LONG rc;
+	if ((rc = SetRegString(HKEY_CLASSES_ROOT, clsidKey, NULL, driverDescriptionLong)) != ERROR_SUCCESS
+		|| (rc = SetRegString(HKEY_CLASSES_ROOT, clsidKey + "\\InprocServer32", NULL, path)) != ERROR_SUCCESS
+		|| (rc = SetRegString(HKEY_CLASSES_ROOT, clsidKey + "\\InprocServer32", "ThreadingModel", "Apartment")) != ERROR_SUCCESS
+		|| (rc = SetRegString(HKEY_LOCAL_MACHINE, asioKey, "CLSID", clsid)) != ERROR_SUCCESS
+		|| (rc = SetRegString(HKEY_LOCAL_MACHINE, asioKey, "Description", driverDescriptionLong)) != ERROR_SUCCESS)
+		return HRESULT_FROM_WIN32(rc);
 	return S_OK;
 }
 
@@ -119,19 +152,11 @@ HRESULT _stdcall DllRegisterServer()
 //
 HRESULT _stdcall DllUnregisterServer()
 {
-	LONG	rc;
-	char	errstr[128];
-
-	rc = UnregisterAsioDriver (IID_ASIO_DRIVER, (char*)driverDllName, (char*)driverDescriptionLong);
-
-	if (rc) {
-		memset(errstr, 0, sizeof(errstr));
-		sprintf(errstr,"Unregister Server failed ! (%d)",rc);
-		MessageBox(0,(LPCTSTR)errstr, (LPCTSTR)driverDescriptionLong, MB_OK);
-		return -1;
-	}
-
-	return S_OK;
+	LONG rc1 = DeleteRegTree(HKEY_LOCAL_MACHINE, std::string("SOFTWARE\\ASIO\\") + driverDescriptionLong);
+	LONG rc2 = DeleteRegTree(HKEY_CLASSES_ROOT, "CLSID\\" + ClsidString());
+	if (rc1 != ERROR_SUCCESS)
+		return HRESULT_FROM_WIN32(rc1);
+	return rc2 == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(rc2);
 }
 
 //------------------------------------------------------------------------------------------

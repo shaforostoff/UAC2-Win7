@@ -24,9 +24,6 @@
     <ClCompile Include="..\ASIO SDK\common\dllentry.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\ASIO SDK\common\register.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="wintimer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
