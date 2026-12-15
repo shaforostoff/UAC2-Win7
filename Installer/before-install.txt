@@ -1,0 +1,13 @@
+UAC2-Win7 lets ASIO players such as foobar2000 play to USB Audio Class 2 devices on Windows 7, which has no UAC2 driver of its own.
+
+What this installer does:
+
+1. It installs the ASIO driver, "ASIO USB Audio Class 2 Driver", for 32-bit players and, on 64-bit Windows, for 64-bit players too.
+
+2. If you leave "Bind connected UAC2 devices to libusbK" ticked, it gives the audio part of every connected UAC2 device that has no driver yet the libusbK driver, which the ASIO driver talks to. This is what Zadig does by hand. Other parts of a device, such as volume buttons, keep their Windows drivers, and devices that already have a driver are left alone.
+
+   Plug the device in and put it in UAC2 mode before you go on. A device plugged in later can be bound from the Start menu: "Bind a UAC2 device to libusbK".
+
+About the certificate:
+
+To install libusbK without a warning, the binding step signs the driver package with a certificate created on this PC, and adds that certificate to the PC's trusted root and trusted publisher stores, as Zadig does. The certificate's private key is deleted as soon as the package is signed, so it cannot sign anything else. One certificate is added per device. Uninstalling UAC2-Win7 does not remove them or unbind the devices: see README.md.
