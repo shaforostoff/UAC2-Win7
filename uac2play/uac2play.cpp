@@ -75,7 +75,7 @@ int Usage()
 	fputs("usage: uac2play [VID:PID] [--rate HZ] [--bits N] [--tone HZ] [--level DBFS]\n"
 		"                [--seconds N] [--ms N] [--transfers N] [--log file.csv] [--no-mmcss]\n"
 		"                [--kick SECONDS] [--no-recover]\n"
-		"defaults: 44100 Hz, 24-bit, 1000 Hz at -20 dBFS, 10 s, 4 ms x 8 transfers; --seconds 0 runs until Ctrl+C\n", stderr);
+		"defaults: 44100 Hz, 24-bit, 1000 Hz at -20 dBFS, 10 s, 8 ms x 8 transfers; --seconds 0 runs until Ctrl+C\n", stderr);
 	return 2;
 }
 

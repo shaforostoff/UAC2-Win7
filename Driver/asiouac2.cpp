@@ -38,15 +38,15 @@ const long kMinBlock = 64;
 const long kMaxBlock = 4096;
 const int kStatsLogMs = 10000;
 const DWORD kRecoverGiveUpMs = 30000;   // then the host is asked to reset the driver
+// Reliability over latency: the ring holds this much more than it strictly needs, so a host that
+// is late with a buffer (Windows does stall threads for several ms) does not cause a gap.
+const int kRingSlackMs = 20;
+const double kPreferredBufferSeconds = 0.024;   // the largest power of two up to this
 
-// The USB transfer queue; its length adds to the output latency.
+// The USB transfer queue (the engine's default, 64 ms); its length adds to the output latency.
 uac2::StreamOptions StreamOptionsForDriver()
 {
-	uac2::StreamOptions o;
-	o.msPerTransfer = 4;
-	o.transfers = 8;
-	o.mmcss = true;
-	return o;
+	return uac2::StreamOptions();
 }
 
 } // namespace
@@ -242,12 +242,14 @@ void AsioUAC2::getErrorMessage (char *string)
 //------------------------------------------------------------------------------------------
 // The ring holds two host buffers plus room for one USB transfer. The host is asked for a buffer
 // as soon as one is free, and a transfer takes its frames all at once, so this leaves the host a
-// whole buffer period to fill each buffer, as ASIO promises.
+// whole buffer period to fill each buffer, as ASIO promises. On top of that, kRingSlackMs of
+// buffers, so a late host is covered too.
 long AsioUAC2::RingBlocks() const
 {
 	uac2::StreamOptions o = StreamOptionsForDriver();
 	long transferFrames = (long)(sampleRate * o.msPerTransfer / 1000.0 + 1);
-	return 2 + (transferFrames + blockFrames - 1) / blockFrames;
+	long slackFrames = (long)(sampleRate * kRingSlackMs / 1000.0);
+	return 2 + (transferFrames + blockFrames - 1) / blockFrames + (slackFrames + blockFrames - 1) / blockFrames;
 }
 
 bool AsioUAC2::RateSupported(unsigned hz) const
@@ -447,9 +449,8 @@ ASIOError AsioUAC2::getLatencies (ASIOInt32 *_inputLatency, ASIOInt32 *_outputLa
 ASIOError AsioUAC2::getBufferSize (ASIOInt32 *minSize, ASIOInt32 *maxSize,
 	ASIOInt32 *preferredSize, ASIOInt32 *granularity)
 {
-	// preferred: the largest power of two up to about 12 ms
 	long preferred = kMinBlock;
-	while (preferred * 2 <= kMaxBlock && preferred * 2 <= (long)(sampleRate * 0.012))
+	while (preferred * 2 <= kMaxBlock && preferred * 2 <= (long)(sampleRate * kPreferredBufferSeconds))
 		preferred *= 2;
 	*minSize = kMinBlock;
 	*maxSize = kMaxBlock;

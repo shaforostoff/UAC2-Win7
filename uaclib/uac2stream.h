@@ -40,9 +40,9 @@ struct StreamOptions {
 	int msPerTransfer;   // audio per OUT transfer, in milliseconds
 	int transfers;       // OUT transfers kept queued; latency is about msPerTransfer * transfers
 	bool mmcss;          // run the streaming threads in the MMCSS "Pro Audio" class
-	// 32 ms by default: a 16 ms queue ran dry once in 30 minutes on a busy Windows 11 PC, and the
-	// KA11 answers a break in its stream by muting for 0.7 s.
-	StreamOptions() : msPerTransfer(4), transfers(8), mmcss(true) {}
+	// 64 ms by default, for reliability over latency: a 16 ms queue ran dry once in 30 minutes on a
+	// busy Windows 11 PC, and the KA11 answers a break in its stream by muting for 0.7 s.
+	StreamOptions() : msPerTransfer(8), transfers(8), mmcss(true) {}
 };
 
 struct StreamStats {
