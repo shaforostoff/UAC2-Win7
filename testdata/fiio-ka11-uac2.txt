@@ -1,0 +1,27 @@
+Device 2972:0081, USB 2.00, high speed, configuration 1
+
+Audio function 1: UAC 2.00, control interface 1, interfaces 1-2 in an interface association
+  clock source 1: internal programmable, synced to SOF, frequency control read/write
+  input terminal 3: type 0x0101, 2 channels, clock 1
+  output terminal 4: type 0x0302, from 10, clock 1
+  feature unit 10: from 3
+  streaming interface 2 alt 0: idle (no endpoints)
+  streaming interface 2 alt 1: terminal 3, 2 channels, 2-byte slots, 16-bit, formats 0x00000001
+    endpoint 0x03 OUT, isochronous, data, 200 bytes, every 125 us, asynchronous
+    endpoint 0x84 IN, isochronous, feedback, 4 bytes, every 1000 us
+  streaming interface 2 alt 2: terminal 3, 2 channels, 3-byte slots, 24-bit, formats 0x00000001
+    endpoint 0x03 OUT, isochronous, data, 300 bytes, every 125 us, asynchronous
+    endpoint 0x84 IN, isochronous, feedback, 4 bytes, every 1000 us
+  streaming interface 2 alt 3: terminal 3, 2 channels, 4-byte slots, 32-bit, formats 0x00000001
+    endpoint 0x03 OUT, isochronous, data, 400 bytes, every 125 us, asynchronous
+    endpoint 0x84 IN, isochronous, feedback, 4 bytes, every 1000 us
+  streaming interface 2 alt 4: terminal 3, 2 channels, 4-byte slots, 32-bit, formats 0x80000000
+    endpoint 0x03 OUT, isochronous, data, 400 bytes, every 125 us, asynchronous
+    endpoint 0x84 IN, isochronous, feedback, 4 bytes, every 1000 us
+
+Playback alt settings: 4
+  interface 2 alt 1: PCM, 2 ch, 2-byte slots, 16-bit, endpoint 0x03 asynchronous, explicit feedback on 0x84 (4 bytes), clock source 1
+  interface 2 alt 2: PCM, 2 ch, 3-byte slots, 24-bit, endpoint 0x03 asynchronous, explicit feedback on 0x84 (4 bytes), clock source 1
+  interface 2 alt 3: PCM, 2 ch, 4-byte slots, 32-bit, endpoint 0x03 asynchronous, explicit feedback on 0x84 (4 bytes), clock source 1
+  interface 2 alt 4: raw data (DSD?), 2 ch, 4-byte slots, 32-bit, endpoint 0x03 asynchronous, explicit feedback on 0x84 (4 bytes), clock source 1
+Recording alt settings: 0
