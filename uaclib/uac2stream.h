@@ -152,6 +152,19 @@ private:
 	PlaybackStream& operator=(const PlaybackStream&);
 };
 
+// One step of bringing back a playback stream that failed (Stats().failed), for example after a
+// device glitch, a port reset or an unplug. Call it with attempt 0, 1, 2, ... about once a second
+// until it returns true. Attempt 0 restarts the stream on the same handle; attempt 1 cycles the USB
+// port and reopens the device; later attempts only reopen it, which picks the device up again
+// once it is plugged back in. After a reopen the alt setting is chosen again for `want` and `plan`
+// is updated; until then it is cleared, since it pointed into the closed device's configuration.
+// No permission is needed: the reset goes through the handle libusbK already gave us.
+// Returns false with formatChanged set when the device now needs another channel count or slot
+// size: the caller has to start over. `what` says what was done or what failed.
+bool RecoverPlayback(Device& dev, PlaybackStream& stream, StreamPlan& plan, const PlaybackFormat& want,
+	RenderCallback render, void* context, const StreamOptions& options, int attempt,
+	std::string& what, bool& formatChanged);
+
 } // namespace uac2
 
 #endif // __UAC2STREAM_H__

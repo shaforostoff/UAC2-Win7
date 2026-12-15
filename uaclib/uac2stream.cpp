@@ -13,8 +13,11 @@ namespace uac2 {
 namespace {
 
 const int kFeedbackTransfers = 4;
-const int kWaitMs = 1000;
-const int kMaxConsecutiveErrors = 10;
+// A stream is declared failed after this many transfers in a row failed or did not complete
+// within kWaitMs: about a second, so recovery can start soon after a device stops answering.
+const int kWaitMs = 250;
+const int kMaxConsecutiveErrors = 4;
+const int kReenumerateMs = 1500;   // after a port reset, before looking for the device again
 
 std::string ErrorText(const char* what)
 {
@@ -513,6 +516,66 @@ void PlaybackStream::FeedbackLoop()
 		}
 		index = (index + 1) % n;
 	}
+}
+
+bool RecoverPlayback(Device& dev, PlaybackStream& stream, StreamPlan& plan, const PlaybackFormat& want,
+	RenderCallback render, void* context, const StreamOptions& options, int attempt,
+	std::string& what, bool& formatChanged)
+{
+	formatChanged = false;
+	stream.Stop();
+	if (attempt == 0 && plan.alt && dev.IsOpen())
+	{
+		if (stream.Start(dev, plan, want.rate, render, context, options))
+		{
+			what = "restarted the stream";
+			return true;
+		}
+		what = "restarting the stream failed: " + stream.LastError();
+		return false;
+	}
+
+	std::string step;
+	if (attempt <= 1 && dev.IsOpen())
+	{
+		// A failed reset usually means the device is already gone: no point waiting for it.
+		bool reset = dev.ResetPort();
+		step = reset ? "reset the USB port, " : "port reset failed (" + dev.LastError() + "), ";
+		plan = StreamPlan();
+		dev.Close();
+		if (reset)
+			Sleep(kReenumerateMs);
+	}
+	plan = StreamPlan();
+	if (!dev.Reopen())
+	{
+		what = step + "device not back yet: " + dev.LastError();
+		return false;
+	}
+	StreamPlan p;
+	if (!ChoosePlayback(dev.Config(), want.bits, p, want.rate))
+	{
+		what = step + "reopened, but no alt setting carries the stream any more";
+		formatChanged = true;
+		return false;
+	}
+	if (p.alt->nrChannels != want.channels || p.alt->subslotSize != want.subslotBytes)
+	{
+		char buf[160];
+		sprintf_s(buf, "reopened, but the format changed: %u ch in %u-byte slots, was %d ch in %d-byte slots",
+			p.alt->nrChannels, p.alt->subslotSize, want.channels, want.subslotBytes);
+		what = step + buf;
+		formatChanged = true;
+		return false;
+	}
+	if (!stream.Start(dev, p, want.rate, render, context, options))
+	{
+		what = step + "reopened, but streaming failed: " + stream.LastError();
+		return false;
+	}
+	plan = p;
+	what = step + "reopened the device and restarted the stream";
+	return true;
 }
 
 } // namespace uac2

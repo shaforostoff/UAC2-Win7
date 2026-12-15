@@ -24,7 +24,7 @@ unsigned Le32(const u8* p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((unsign
 
 } // namespace
 
-Device::Device() : m_handle(NULL) {}
+Device::Device() : m_handle(NULL), m_lastVid(0), m_lastPid(0) {}
 
 Device::~Device()
 {
@@ -111,6 +111,8 @@ bool Device::OpenInfo(KLST_DEVINFO_HANDLE info)
 	m_info.service = info->Service;
 	m_info.vid = info->Common.Vid;
 	m_info.pid = info->Common.Pid;
+	m_lastVid = m_info.vid;
+	m_lastPid = m_info.pid;
 	if (!ReadDescriptors())
 	{
 		std::string error = m_error;
@@ -160,6 +162,30 @@ void Device::Close()
 	m_cfg = Configuration();
 	m_device.clear();
 	m_config.clear();
+}
+
+bool Device::ResetPort()
+{
+	if (!m_handle)
+	{
+		m_error = "the device is not open";
+		return false;
+	}
+	if (!UsbK_ResetDevice(m_handle))
+		return Fail("cannot reset the USB port");
+	return true;
+}
+
+bool Device::Reopen()
+{
+	if (!m_lastVid && !m_lastPid)
+	{
+		m_error = "no device was opened before";
+		return false;
+	}
+	unsigned vid = m_lastVid, pid = m_lastPid;
+	Close();
+	return Open(vid, pid);
 }
 
 bool Device::HasUac2() const
