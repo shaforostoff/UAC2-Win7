@@ -89,9 +89,11 @@
     <ClCompile Include="uac2probe.cpp" />
     <ClCompile Include="uac2probe_usb.cpp" />
     <ClCompile Include="../uaclib/uac2desc.cpp" />
+    <ClCompile Include="../uaclib/uac2device.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="../uaclib/uac2desc.h" />
+    <ClInclude Include="../uaclib/uac2device.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <!-- Put the matching libusbK.dll next to the exe, so it runs where Zadig did not install one. -->

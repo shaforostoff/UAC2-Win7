@@ -16,15 +16,13 @@
  * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
  * LICENSE-bsd.txt.
  */
-#include <windows.h>
-#include <libusbk.h>
+#include "uac2device.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <string>
 #include <vector>
-
-#include "../uaclib/uac2desc.h"
 
 int CmdUsb(int argc, char** argv);
 bool SaveDumpFile(const char* path, uac2::UsbSpeed speed, const std::vector<unsigned char>& device,
@@ -32,126 +30,53 @@ bool SaveDumpFile(const char* path, uac2::UsbSpeed speed, const std::vector<unsi
 
 namespace {
 
-// UAC2 class-specific requests (UAC2 spec A.14) and the clock source frequency control (A.17.1)
-const UCHAR REQ_CUR = 0x01;
-const UCHAR REQ_RANGE = 0x02;
-const UCHAR CS_SAM_FREQ_CONTROL = 0x01;
-const UCHAR TYPE_CLASS_INTERFACE_IN = 0xA1;
-const UCHAR TYPE_CLASS_INTERFACE_OUT = 0x21;
-
-bool Control(KUSB_HANDLE h, UCHAR type, UCHAR request, USHORT value, USHORT index, UCHAR* buf, USHORT len, UINT& transferred)
-{
-	WINUSB_SETUP_PACKET pkt;
-	pkt.RequestType = type;
-	pkt.Request = request;
-	pkt.Value = value;
-	pkt.Index = index;
-	pkt.Length = len;
-	transferred = 0;
-	return UsbK_ControlTransfer(h, pkt, buf, len, &transferred, NULL) != FALSE;
-}
-
-std::string RateList(const std::vector<UCHAR>& range)
+std::string RateList(const std::vector<uac2::RateRange>& ranges)
 {
 	std::string s;
-	if (range.size() < 2)
-		return "(none)";
-	unsigned n = range[0] | (range[1] << 8);
-	for (unsigned i = 0; i < n && 2 + 12 * (i + 1) <= range.size(); i++)
+	for (size_t i = 0; i < ranges.size(); i++)
 	{
-		const UCHAR* p = &range[2 + 12 * i];
-		unsigned mn = p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24);
-		unsigned mx = p[4] | (p[5] << 8) | (p[6] << 16) | (p[7] << 24);
-		unsigned res = p[8] | (p[9] << 8) | (p[10] << 16) | (p[11] << 24);
 		char item[64];
-		if (mn == mx)
-			sprintf_s(item, "%u", mn);
+		if (ranges[i].min == ranges[i].max)
+			sprintf_s(item, "%u", ranges[i].min);
 		else
-			sprintf_s(item, "%u-%u step %u", mn, mx, res);
+			sprintf_s(item, "%u-%u step %u", ranges[i].min, ranges[i].max, ranges[i].step);
 		if (!s.empty())
 			s += ", ";
 		s += item;
 	}
-	return s;
+	return s.empty() ? "(none)" : s;
 }
 
-bool GetRate(KUSB_HANDLE h, UCHAR clockId, UCHAR acInterface, unsigned& rate)
+void ProbeClock(uac2::Device& dev, const uac2::Function& f, const uac2::Entity& clock, unsigned setRate)
 {
-	UCHAR buf[4] = { 0 };
-	UINT got = 0;
-	if (!Control(h, TYPE_CLASS_INTERFACE_IN, REQ_CUR, CS_SAM_FREQ_CONTROL << 8, (USHORT)((clockId << 8) | acInterface), buf, 4, got) || got != 4)
-		return false;
-	rate = buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24);
-	return true;
-}
-
-void ProbeClock(KUSB_HANDLE h, const uac2::Function& f, const uac2::Entity& clock, unsigned setRate)
-{
-	UCHAR ac = f.controlInterface;
-	USHORT index = (USHORT)((clock.id << 8) | ac);
-	printf("  clock source %u (AC interface %u):\n", clock.id, ac);
+	printf("  clock source %u (AC interface %u):\n", clock.id, f.controlInterface);
 
 	unsigned rate = 0;
-	if (GetRate(h, clock.id, ac, rate))
+	if (dev.GetSampleRate(f, clock.id, rate))
 		printf("    current rate: %u Hz\n", rate);
 	else
-		printf("    current rate: GET CUR failed, error %lu\n", GetLastError());
+		printf("    current rate: %s\n", dev.LastError().c_str());
 
-	UCHAR head[2] = { 0 };
-	UINT got = 0;
-	if (Control(h, TYPE_CLASS_INTERFACE_IN, REQ_RANGE, CS_SAM_FREQ_CONTROL << 8, index, head, 2, got) && got == 2)
-	{
-		USHORT n = (USHORT)(head[0] | (head[1] << 8));
-		std::vector<UCHAR> range(2 + 12 * n);
-		if (Control(h, TYPE_CLASS_INTERFACE_IN, REQ_RANGE, CS_SAM_FREQ_CONTROL << 8, index, &range[0], (USHORT)range.size(), got))
-		{
-			range.resize(got);
-			printf("    supported rates: %s\n", RateList(range).c_str());
-		}
-		else
-			printf("    supported rates: GET RANGE failed, error %lu\n", GetLastError());
-	}
+	std::vector<uac2::RateRange> ranges;
+	if (dev.GetSampleRates(f, clock.id, ranges))
+		printf("    supported rates: %s\n", RateList(ranges).c_str());
 	else
-		printf("    supported rates: GET RANGE (count) failed, error %lu\n", GetLastError());
+		printf("    supported rates: %s\n", dev.LastError().c_str());
 
 	if (setRate)
 	{
-		UCHAR buf[4] = { (UCHAR)setRate, (UCHAR)(setRate >> 8), (UCHAR)(setRate >> 16), (UCHAR)(setRate >> 24) };
-		if (Control(h, TYPE_CLASS_INTERFACE_OUT, REQ_CUR, CS_SAM_FREQ_CONTROL << 8, index, buf, 4, got))
+		if (!dev.SetSampleRate(f, clock.id, setRate))
+			printf("    set %u Hz: %s\n", setRate, dev.LastError().c_str());
+		else
 		{
 			Sleep(50);
 			unsigned now = 0;
-			if (GetRate(h, clock.id, ac, now))
+			if (dev.GetSampleRate(f, clock.id, now))
 				printf("    set %u Hz: device now reports %u Hz%s\n", setRate, now, now == setRate ? "" : " (NOT the requested rate)");
 			else
-				printf("    set %u Hz: sent, but reading it back failed, error %lu\n", setRate, GetLastError());
+				printf("    set %u Hz: sent, but reading it back failed: %s\n", setRate, dev.LastError().c_str());
 		}
-		else
-			printf("    set %u Hz: SET CUR failed, error %lu\n", setRate, GetLastError());
 	}
-}
-
-bool ReadDescriptors(KUSB_HANDLE h, std::vector<UCHAR>& device, std::vector<UCHAR>& config, uac2::UsbSpeed& speed)
-{
-	UCHAR speedByte = 0;
-	UINT len = 1;
-	speed = uac2::SpeedUnknown;
-	if (UsbK_QueryDeviceInformation(h, DEVICE_SPEED, &len, &speedByte))
-		speed = speedByte == 0x03 ? uac2::SpeedHigh : uac2::SpeedFull;
-
-	device.resize(18);
-	UINT got = 0;
-	if (!UsbK_GetDescriptor(h, USB_DESCRIPTOR_TYPE_DEVICE, 0, 0, &device[0], (UINT)device.size(), &got) || got < 18)
-		return false;
-
-	UCHAR head[9];
-	if (!UsbK_GetDescriptor(h, USB_DESCRIPTOR_TYPE_CONFIGURATION, 0, 0, head, sizeof(head), &got) || got < 9)
-		return false;
-	config.resize(head[2] | (head[3] << 8));
-	if (!UsbK_GetDescriptor(h, USB_DESCRIPTOR_TYPE_CONFIGURATION, 0, 0, &config[0], (UINT)config.size(), &got))
-		return false;
-	config.resize(got);
-	return true;
 }
 
 } // namespace
@@ -176,61 +101,29 @@ int CmdUsb(int argc, char** argv)
 		}
 	}
 
-	KLST_HANDLE list = NULL;
-	if (!LstK_Init(&list, KLST_FLAG_NONE))
-	{
-		fprintf(stderr, "cannot list libusbK devices, error %lu\n", GetLastError());
-		return 1;
-	}
-	UINT count = 0;
-	LstK_Count(list, &count);
-
+	std::vector<uac2::DeviceInfo> devices = uac2::Device::List(vid, pid);
 	int shown = 0;
-	KLST_DEVINFO_HANDLE info = NULL;
-	LstK_MoveReset(list);
-	while (LstK_MoveNext(list, &info))
+	for (size_t di = 0; di < devices.size(); di++)
 	{
-		if (!info->Connected)
+		uac2::Device dev;
+		if (!dev.Open(devices[di].instanceId))
+		{
+			fprintf(stderr, "%s: %s\n", devices[di].instanceId.c_str(), dev.LastError().c_str());
 			continue;
-		if (filter && ((unsigned)info->Common.Vid != vid || (unsigned)info->Common.Pid != pid))
+		}
+		if (!dev.HasUac2() && !filter)
 			continue;
 
-		KUSB_HANDLE h = NULL;
-		if (!UsbK_Init(&h, info))
-		{
-			fprintf(stderr, "%s: cannot open, error %lu\n", info->Common.InstanceID, GetLastError());
-			continue;
-		}
-		std::vector<UCHAR> device, config;
-		uac2::UsbSpeed speed;
-		if (!ReadDescriptors(h, device, config, speed))
-		{
-			fprintf(stderr, "%s: cannot read descriptors, error %lu\n", info->Common.InstanceID, GetLastError());
-			UsbK_Free(h);
-			continue;
-		}
-		uac2::Configuration cfg;
-		uac2::Parse(&config[0], config.size(), &device[0], speed, cfg);
-		bool hasUac2 = false;
-		for (size_t i = 0; i < cfg.functions.size(); i++)
-			hasUac2 |= cfg.functions[i].IsUac2();
-		if (!hasUac2 && !filter)
-		{
-			UsbK_Free(h);
-			continue;
-		}
-
+		const uac2::Configuration& cfg = dev.Config();
 		if (shown++)
 			fputs("\n------------------------------------------------------------\n\n", stdout);
-		printf("libusbK device %s (%s), driver %s\n", info->Common.InstanceID, info->DeviceDesc, info->Service);
+		printf("libusbK device %s (%s), driver %s\n", dev.Info().instanceId.c_str(), dev.Info().description.c_str(), dev.Info().service.c_str());
 		fputs(uac2::Describe(cfg).c_str(), stdout);
 		if (outPath)
 		{
-			if (!SaveDumpFile(outPath, speed, device, config))
+			if (!SaveDumpFile(outPath, dev.Speed(), dev.RawDeviceDescriptor(), dev.RawConfigDescriptor()))
 			{
 				fprintf(stderr, "cannot write %s\n", outPath);
-				UsbK_Free(h);
-				LstK_Free(list);
 				return 1;
 			}
 			fprintf(stderr, "saved %s\n", outPath);
@@ -243,26 +136,19 @@ int CmdUsb(int argc, char** argv)
 			const uac2::Function& f = cfg.functions[fi];
 			if (!f.IsUac2())
 				continue;
-			if (!UsbK_ClaimInterface(h, f.controlInterface, FALSE))
-			{
-				printf("  cannot claim AC interface %u, error %lu\n", f.controlInterface, GetLastError());
-				continue;
-			}
 			for (size_t ei = 0; ei < f.entities.size(); ei++)
 				if (f.entities[ei].kind == uac2::EntityClockSource)
-					ProbeClock(h, f, f.entities[ei], setRate);
-			UsbK_ReleaseInterface(h, f.controlInterface, FALSE);
+					ProbeClock(dev, f, f.entities[ei], setRate);
 		}
-		UsbK_Free(h);
 	}
-	LstK_Free(list);
 
 	if (!shown)
 	{
 		if (filter)
-			fprintf(stderr, "device %04X:%04X is not bound to libusbK (%u libusbK devices found). Use Zadig to install libusbK on its audio interface.\n", vid, pid, count);
+			fprintf(stderr, "device %04X:%04X is not bound to libusbK (%u libusbK devices found). Use Zadig to install libusbK on its audio interface.\n",
+				vid, pid, (unsigned)uac2::Device::List().size());
 		else
-			fprintf(stderr, "no UAC2 devices bound to libusbK (%u libusbK devices found)\n", count);
+			fprintf(stderr, "no UAC2 devices bound to libusbK (%u libusbK devices found)\n", (unsigned)uac2::Device::List().size());
 		return 1;
 	}
 	return 0;
