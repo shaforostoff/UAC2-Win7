@@ -1,0 +1,11 @@
+# Steinberg ASIO SDK: download it yourself; its licence does not allow redistribution
+/ASIO SDK/*
+!/ASIO SDK/dummy.txt
+
+# Build output
+Release/
+Debug/
+Release with Trace/
+x64/
+.vs/
+*.user

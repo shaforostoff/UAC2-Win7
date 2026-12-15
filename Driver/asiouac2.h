@@ -85,32 +85,32 @@ public:
 
 	ASIOBool init (void* sysRef);
 	void getDriverName (char *name);	// max 32 bytes incl. terminating zero
-	long getDriverVersion ();
+	ASIOInt32 getDriverVersion ();
 	void getErrorMessage (char *string);	// max 128 bytes incl.
 
 	ASIOError start ();
 	ASIOError stop ();
 
-	ASIOError getChannels (long *numInputChannels, long *numOutputChannels);
-	ASIOError getLatencies (long *inputLatency, long *outputLatency);
-	ASIOError getBufferSize (long *minSize, long *maxSize,
-		long *preferredSize, long *granularity);
+	ASIOError getChannels (ASIOInt32 *numInputChannels, ASIOInt32 *numOutputChannels);
+	ASIOError getLatencies (ASIOInt32 *inputLatency, ASIOInt32 *outputLatency);
+	ASIOError getBufferSize (ASIOInt32 *minSize, ASIOInt32 *maxSize,
+		ASIOInt32 *preferredSize, ASIOInt32 *granularity);
 
 	ASIOError canSampleRate (ASIOSampleRate sampleRate);
 	ASIOError getSampleRate (ASIOSampleRate *sampleRate);
 	ASIOError setSampleRate (ASIOSampleRate sampleRate);
-	ASIOError getClockSources (ASIOClockSource *clocks, long *numSources);
-	ASIOError setClockSource (long index);
+	ASIOError getClockSources (ASIOClockSource *clocks, ASIOInt32 *numSources);
+	ASIOError setClockSource (ASIOInt32 index);
 
 	ASIOError getSamplePosition (ASIOSamples *sPos, ASIOTimeStamp *tStamp);
 	ASIOError getChannelInfo (ASIOChannelInfo *info);
 
-	ASIOError createBuffers (ASIOBufferInfo *bufferInfos, long numChannels,
-		long bufferSize, ASIOCallbacks *callbacks);
+	ASIOError createBuffers (ASIOBufferInfo *bufferInfos, ASIOInt32 numChannels,
+		ASIOInt32 bufferSize, ASIOCallbacks *callbacks);
 	ASIOError disposeBuffers ();
 
 	ASIOError controlPanel ();
-	ASIOError future (long selector, void *opt);
+	ASIOError future (ASIOInt32 selector, void *opt);
 	ASIOError outputReady ();
 
 	void DeviceNotify(int reason);

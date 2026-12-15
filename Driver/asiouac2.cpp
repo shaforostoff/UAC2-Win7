@@ -218,7 +218,7 @@ void AsioUAC2::getDriverName (char *name)
 }
 
 //------------------------------------------------------------------------------------------
-long AsioUAC2::getDriverVersion ()
+ASIOInt32 AsioUAC2::getDriverVersion ()
 {
 	return DRIVER_VERSION;
 }
@@ -412,7 +412,7 @@ ASIOError AsioUAC2::stop()
 }
 
 //------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::getChannels (long *numInputChannels, long *numOutputChannels)
+ASIOError AsioUAC2::getChannels (ASIOInt32 *numInputChannels, ASIOInt32 *numOutputChannels)
 {
 	*numInputChannels = m_NumInputs;
 	*numOutputChannels = m_NumOutputs;
@@ -423,7 +423,7 @@ ASIOError AsioUAC2::getChannels (long *numInputChannels, long *numOutputChannels
 }
 
 //------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::getLatencies (long *_inputLatency, long *_outputLatency)
+ASIOError AsioUAC2::getLatencies (ASIOInt32 *_inputLatency, ASIOInt32 *_outputLatency)
 {
 	*_inputLatency = inputLatency;
 	*_outputLatency = outputLatency;
@@ -434,8 +434,8 @@ ASIOError AsioUAC2::getLatencies (long *_inputLatency, long *_outputLatency)
 }
 
 //------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::getBufferSize (long *minSize, long *maxSize,
-	long *preferredSize, long *granularity)
+ASIOError AsioUAC2::getBufferSize (ASIOInt32 *minSize, ASIOInt32 *maxSize,
+	ASIOInt32 *preferredSize, ASIOInt32 *granularity)
 {
 	*minSize = *maxSize = *preferredSize = blockFrames;		// allow this size only
 	*granularity = 0;
@@ -512,7 +512,7 @@ ASIOError AsioUAC2::setSampleRate (ASIOSampleRate sampleRate)
 }
 
 //------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::getClockSources (ASIOClockSource *clocks, long *numSources)
+ASIOError AsioUAC2::getClockSources (ASIOClockSource *clocks, ASIOInt32 *numSources)
 {
 	// internal
 	clocks->index = 0;
@@ -528,7 +528,7 @@ ASIOError AsioUAC2::getClockSources (ASIOClockSource *clocks, long *numSources)
 }
 
 //------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::setClockSource (long index)
+ASIOError AsioUAC2::setClockSource (ASIOInt32 index)
 {
 #ifdef _ENABLE_TRACE
 	debugPrintf("ASIOUAC: AsioUAC2::setClockSource() by index %d\n", (int)index);
@@ -625,8 +625,8 @@ ASIOError AsioUAC2::getChannelInfo (ASIOChannelInfo *info)
 }
 
 //------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::createBuffers (ASIOBufferInfo *bufferInfos, long numChannels,
-	long bufferSize, ASIOCallbacks *callbacks)
+ASIOError AsioUAC2::createBuffers (ASIOBufferInfo *bufferInfos, ASIOInt32 numChannels,
+	ASIOInt32 bufferSize, ASIOCallbacks *callbacks)
 {
 #ifdef _ENABLE_TRACE
 	debugPrintf("ASIOUAC: AsioUAC2::createBuffers() begin numChannels = %d\n", numChannels);
@@ -775,7 +775,7 @@ ASIOError AsioUAC2::controlPanel()
 }
 
 //---------------------------------------------------------------------------------------------
-ASIOError AsioUAC2::future (long selector, void* opt)	// !!! check properties 
+ASIOError AsioUAC2::future (ASIOInt32 selector, void* opt)	// !!! check properties 
 {
 /*
 	ASIOTransportParameters* tp = (ASIOTransportParameters*)opt;
