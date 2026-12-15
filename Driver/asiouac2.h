@@ -95,6 +95,7 @@ private:
 	void AsioLoop();
 	void SwitchBuffers();
 	void CheckStream();
+	void Interleave(long half);
 	void RecoverStream(const std::string& why);
 
 	bool RateSupported(unsigned hz) const;

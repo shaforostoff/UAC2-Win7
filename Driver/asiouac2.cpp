@@ -758,23 +758,63 @@ void AsioUAC2::SwitchBuffers()
 	else
 		callbacks->bufferSwitch (toggle, ASIOTrue);
 
-	size_t half = toggle ? (size_t)blockFrames * m_sampleBytes : 0;
-	unsigned char* out = &m_staging[0];
-	for (long f = 0; f < blockFrames; f++)
-	{
-		size_t at = half + (size_t)f * m_sampleBytes;
-		for (int c = 0; c < m_numOutputs; c++, out += m_sampleBytes)
-		{
-			const char* b = m_outBuffers[c];
-			if (b)
-				memcpy(out, b + at, m_sampleBytes);
-			else
-				memset(out, 0, m_sampleBytes);
-		}
-	}
+	Interleave(toggle);
 	m_ring.Write(&m_staging[0], m_staging.size());
 	samplePosition += blockFrames;
 	toggle = toggle ? 0 : 1;
+}
+
+namespace {
+
+// Copies one channel's samples into every `channels`-th slot of the interleaved buffer.
+template <typename T>
+void Spread(const T* src, T* dst, long frames, int channels)
+{
+	for (long f = 0; f < frames; f++, dst += channels)
+		*dst = src[f];
+}
+
+void Spread3(const unsigned char* src, unsigned char* dst, long frames, int channels)
+{
+	size_t stride = (size_t)channels * 3;
+	for (long f = 0; f < frames; f++, src += 3, dst += stride)
+	{
+		dst[0] = src[0];
+		dst[1] = src[1];
+		dst[2] = src[2];
+	}
+}
+
+} // namespace
+
+// Interleaves half `half` of the host's buffers into m_staging, a channel at a time: each source
+// buffer is read straight through, with a copy per sample sized for the format. A channel the host
+// did not create stays silent.
+void AsioUAC2::Interleave(long half)
+{
+	size_t channelBytes = (size_t)blockFrames * m_sampleBytes;
+	unsigned char* out = &m_staging[0];
+	for (int c = 0; c < m_numOutputs; c++)
+	{
+		const unsigned char* b = (const unsigned char*)m_outBuffers[c];
+		unsigned char* dst = out + (size_t)c * m_sampleBytes;
+		if (!b)
+		{
+			for (long f = 0; f < blockFrames; f++, dst += (size_t)m_numOutputs * m_sampleBytes)
+				memset(dst, 0, m_sampleBytes);
+			continue;
+		}
+		const unsigned char* src = b + (half ? channelBytes : 0);
+		switch (m_sampleBytes)
+		{
+		case 4: Spread((const unsigned __int32*)src, (unsigned __int32*)dst, blockFrames, m_numOutputs); break;
+		case 2: Spread((const unsigned __int16*)src, (unsigned __int16*)dst, blockFrames, m_numOutputs); break;
+		case 3: Spread3(src, dst, blockFrames, m_numOutputs); break;
+		default:
+			for (long f = 0; f < blockFrames; f++, src += m_sampleBytes, dst += (size_t)m_numOutputs * m_sampleBytes)
+				memcpy(dst, src, m_sampleBytes);
+		}
+	}
 }
 
 // Logs the stream's health now and then, and asks for a reset if the device went away.
