@@ -1,0 +1,29 @@
+Device 0763:400F, USB 2.00, high speed, configuration 1
+
+Audio function 1: UAC 2.00, control interface 0, interfaces 0-2 in an interface association
+  clock source 41: internal programmable, frequency control read/write
+  clock selector 40: from 41
+  input terminal 2: type 0x0101, 4 channels, clock 40
+  output terminal 20: type 0x0301, from 2, clock 40
+  input terminal 1: type 0x0201, 2 channels, clock 40
+  output terminal 22: type 0x0101, from 1, clock 40
+  streaming interface 1 alt 0: idle (no endpoints)
+  streaming interface 1 alt 1: terminal 2, 4 channels, 4-byte slots, 24-bit, formats 0x00000001
+    endpoint 0x01 OUT, isochronous, data, 400 bytes, every 125 us, asynchronous
+  streaming interface 1 alt 2: terminal 2, 4 channels, 2-byte slots, 16-bit, formats 0x00000001
+    endpoint 0x01 OUT, isochronous, data, 200 bytes, every 125 us, asynchronous
+  streaming interface 2 alt 0: idle (no endpoints)
+  streaming interface 2 alt 1: terminal 22, 2 channels, 4-byte slots, 24-bit, formats 0x00000001
+    endpoint 0x81 IN, isochronous, implicit feedback data, 200 bytes, every 125 us, asynchronous
+
+Audio function 2: UAC 1.00, control interface 3, no interface association
+  UAC 1.0 function: not handled by this driver
+
+Playback alt settings: 2
+  interface 1 alt 1: PCM, 4 ch, 4-byte slots, 24-bit, endpoint 0x01 asynchronous, implicit feedback (no feedback endpoint), clock source 41
+  interface 1 alt 2: PCM, 4 ch, 2-byte slots, 16-bit, endpoint 0x01 asynchronous, implicit feedback (no feedback endpoint), clock source 41
+  chosen for 16-bit: interface 1 alt 2 (16-bit)
+  chosen for 24-bit: interface 1 alt 1 (24-bit)
+  chosen for 32-bit: interface 1 alt 1 (24-bit)
+Recording alt settings: 1
+  interface 2 alt 1: PCM, 2 ch, 4-byte slots, 24-bit, endpoint 0x81 asynchronous, implicit feedback data, clock source 41
