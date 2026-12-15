@@ -408,7 +408,6 @@
     <ClCompile Include="asiouac2.cpp" />
     <ClCompile Include="..\ASIO SDK\common\combase.cpp" />
     <ClCompile Include="..\ASIO SDK\common\dllentry.cpp" />
-    <ClCompile Include="..\ASIO SDK\common\register.cpp" />
     <ClCompile Include="wintimer.cpp" />
   </ItemGroup>
   <ItemGroup>
