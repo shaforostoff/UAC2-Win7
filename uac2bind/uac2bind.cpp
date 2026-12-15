@@ -1,19 +1,21 @@
 /*
  * uac2bind: binds the audio function of USB Audio Class 2 devices to libusbK,
  * so the UAC2-Win7 ASIO driver can open them. It does what Zadig does for one
- * device, for every UAC2 device that has no driver, without questions.
+ * device, for every UAC2 device that has no working driver, without questions.
  *
  *   uac2bind list [--all]          show the UAC2 audio functions found (--all: every USB device)
  *   uac2bind install [VID:PID] [--force] [--log file] [--pause]
- *                                  bind the UAC2 audio functions that have no driver
+ *                                  bind the UAC2 audio functions that have no working driver
  *   --verbose                      also show libwdi's own messages
  *
  * A UAC2 audio function is found by its compatible ID: interface class 1
  * (audio) with protocol 0x20 (UAC2), as Windows names it for the function's
- * interface association. Functions that already have a driver are left
- * alone, unless --force is given (on Windows 10 and later that would take the
- * device away from Windows' own UAC2 driver). Other interfaces, such as HID
- * volume buttons, are never touched.
+ * interface association. A function is bound if it has no driver, or only
+ * usbaudio: Windows' USB Audio Class 1 driver, which Windows 7 matches to some
+ * UAC2 functions but cannot run them with ("This device cannot start", code
+ * 10). Functions on any other driver, such as a vendor's or Windows 10's own
+ * UAC2 driver (usbaudio2), are left alone unless --force is given. Other
+ * interfaces, such as HID volume buttons, are never touched.
  *
  * The driver package is made by libwdi: a libusbK 3.0.7 INF for the device,
  * whose catalog libwdi signs with a certificate it creates on this PC and adds
@@ -70,6 +72,13 @@ bool ContainsNoCase(const char* s, const char* what)
 bool IsUac2Function(const wdi_device_info* d)
 {
 	return ContainsNoCase(d->compatible_id, "Class_01&") && ContainsNoCase(d->compatible_id, "Prot_20");
+}
+
+// usbaudio.sys is Windows' UAC1 driver: on a UAC2 function it never works, so it is replaced like
+// no driver at all. (Windows 10's UAC2 driver is usbaudio2.sys, a different service.)
+bool NoWorkingDriver(const wdi_device_info* d)
+{
+	return !d->driver || !_stricmp(d->driver, "usbaudio");
 }
 
 bool OnLibusbK(const wdi_device_info* d)
@@ -196,7 +205,7 @@ int Install(unsigned vid, unsigned pid, bool force)
 			already++;
 			continue;
 		}
-		if (d->driver && !force)
+		if (!NoWorkingDriver(d) && !force)
 		{
 			Out("      left on %s (--force replaces it)\n", d->driver);
 			skipped++;
@@ -209,6 +218,8 @@ int Install(unsigned vid, unsigned pid, bool force)
 		opd.driver_type = WDI_LIBUSBK;
 		opd.vendor_name = (char*)"UAC2-Win7";
 		const char* inf = "uac2win7.inf";
+		if (d->driver)
+			Out("      replacing %s\n", d->driver);
 		Out("      preparing a libusbK driver package in %s\n", dir);
 		RemoveTree(dir);
 		r = wdi_prepare_driver(d, dir, inf, &opd);

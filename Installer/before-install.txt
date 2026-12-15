@@ -4,7 +4,7 @@ What this installer does:
 
 1. It installs the ASIO driver, "ASIO USB Audio Class 2 Driver", for 32-bit players and, on 64-bit Windows, for 64-bit players too.
 
-2. If you leave "Bind connected UAC2 devices to libusbK" ticked, it gives the audio part of every connected UAC2 device that has no driver yet the libusbK driver, which the ASIO driver talks to. This is what Zadig does by hand. Other parts of a device, such as volume buttons, keep their Windows drivers, and devices that already have a driver are left alone.
+2. If you leave "Bind connected UAC2 devices to libusbK" ticked, it gives the audio part of every connected UAC2 device that has no working driver yet the libusbK driver, which the ASIO driver talks to. This is what Zadig does by hand. "No working driver" also covers Windows' USB Audio Class 1 driver, which Windows 7 sometimes gives a UAC2 device but cannot start it with. Other parts of a device, such as volume buttons or MIDI, keep their Windows drivers, and devices on a vendor's driver are left alone.
 
    Plug the device in and put it in UAC2 mode before you go on. A device plugged in later can be bound from the Start menu: "Bind a UAC2 device to libusbK".
 
