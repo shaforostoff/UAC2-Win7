@@ -159,6 +159,15 @@ struct Configuration {
 // Parses a configuration descriptor (wTotalLength bytes). deviceDescriptor may be NULL.
 bool Parse(const u8* config, size_t length, const u8* deviceDescriptor, UsbSpeed speed, Configuration& out);
 
+// Chooses the playback alt setting to stream: PCM only (raw/DSD alt settings are skipped),
+// the one with exactly `bits` valid bits if there is one, otherwise the deepest. Ties go to
+// the alt setting listed first. With a rate, alt settings whose packets cannot carry that
+// rate are skipped. The plan points into cfg, which must outlive it.
+bool ChoosePlayback(const Configuration& cfg, int bits, StreamPlan& out, unsigned rate = 0);
+
+// Whether the plan's data packets are big enough for `rate` (one frame above nominal, for feedback).
+bool CanCarryRate(const StreamPlan& plan, UsbSpeed speed, unsigned rate);
+
 // Human-readable report of everything parsed, plus the playback/recording plans.
 std::string Describe(const Configuration& cfg);
 

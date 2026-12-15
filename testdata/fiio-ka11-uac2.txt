@@ -24,4 +24,7 @@ Playback alt settings: 4
   interface 2 alt 2: PCM, 2 ch, 3-byte slots, 24-bit, endpoint 0x03 asynchronous, explicit feedback on 0x84 (4 bytes), clock source 1
   interface 2 alt 3: PCM, 2 ch, 4-byte slots, 32-bit, endpoint 0x03 asynchronous, explicit feedback on 0x84 (4 bytes), clock source 1
   interface 2 alt 4: raw data (DSD?), 2 ch, 4-byte slots, 32-bit, endpoint 0x03 asynchronous, explicit feedback on 0x84 (4 bytes), clock source 1
+  chosen for 16-bit: interface 2 alt 1 (16-bit)
+  chosen for 24-bit: interface 2 alt 2 (24-bit)
+  chosen for 32-bit: interface 2 alt 3 (32-bit)
 Recording alt settings: 0

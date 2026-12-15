@@ -486,6 +486,44 @@ std::vector<StreamPlan> Configuration::RecordingPlans() const
 	return plans;
 }
 
+bool CanCarryRate(const StreamPlan& plan, UsbSpeed speed, unsigned rate)
+{
+	if (!plan.alt || !plan.data || plan.alt->subslotSize == 0 || plan.alt->nrChannels == 0)
+		return false;
+	unsigned long long perPacket = (unsigned long long)rate * plan.data->IntervalMicroseconds(speed);
+	unsigned frames = (unsigned)((perPacket + 999999) / 1000000) + 1;
+	unsigned capacity = plan.data->PacketBytes() * plan.data->TransactionsPerMicroframe()
+		/ (plan.alt->subslotSize * plan.alt->nrChannels);
+	return frames <= capacity;
+}
+
+bool ChoosePlayback(const Configuration& cfg, int bits, StreamPlan& out, unsigned rate)
+{
+	std::vector<StreamPlan> plans = cfg.PlaybackPlans();
+	int best = -1;
+	for (size_t i = 0; i < plans.size(); i++)
+	{
+		const AltSetting& a = *plans[i].alt;
+		if (!a.IsPcm() || !a.hasFormat || a.subslotSize < 2 || a.subslotSize > 4 || a.nrChannels == 0)
+			continue;
+		if (rate && !CanCarryRate(plans[i], cfg.speed, rate))
+			continue;
+		if (best < 0)
+		{
+			best = (int)i;
+			continue;
+		}
+		const AltSetting& b = *plans[best].alt;
+		bool aExact = a.bitResolution == bits, bExact = b.bitResolution == bits;
+		if ((aExact && !bExact) || (aExact == bExact && !bExact && a.bitResolution > b.bitResolution))
+			best = (int)i;
+	}
+	if (best < 0)
+		return false;
+	out = plans[best];
+	return true;
+}
+
 bool Parse(const u8* config, size_t length, const u8* deviceDescriptor, UsbSpeed speed, Configuration& out)
 {
 	out = Configuration();
@@ -699,6 +737,16 @@ std::string Describe(const Configuration& cfg)
 			break;
 		}
 		s += p.clock ? Format(", clock source %u\n", p.clock->id) : ", clock source not found\n";
+	}
+	static const int kChoiceBits[] = { 16, 24, 32 };
+	for (int i = 0; i < 3 && !plans.empty(); i++)
+	{
+		StreamPlan chosen;
+		if (ChoosePlayback(cfg, kChoiceBits[i], chosen))
+			s += Format("  chosen for %d-bit: interface %u alt %u (%u-bit)\n", kChoiceBits[i],
+				chosen.alt->interfaceNumber, chosen.alt->alternateSetting, chosen.alt->bitResolution);
+		else
+			s += Format("  chosen for %d-bit: none\n", kChoiceBits[i]);
 	}
 
 	plans = cfg.RecordingPlans();
