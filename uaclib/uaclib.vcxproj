@@ -221,6 +221,7 @@
     <ClCompile Include="descriptors.cpp" />
     <ClCompile Include="uac2desc.cpp" />
     <ClCompile Include="uac2device.cpp" />
+    <ClCompile Include="uac2stream.cpp" />
     <ClCompile Include="USBAudioDevice.cpp" />
     <ClCompile Include="UsbDevice.cpp" />
   </ItemGroup>
@@ -231,6 +232,7 @@
     <ClInclude Include="tlist.h" />
     <ClInclude Include="uac2desc.h" />
     <ClInclude Include="uac2device.h" />
+    <ClInclude Include="uac2stream.h" />
     <ClInclude Include="usb_audio.h" />
     <ClInclude Include="USBAudioDevice.h" />
     <ClInclude Include="UsbDevice.h" />
