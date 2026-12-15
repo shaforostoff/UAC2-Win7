@@ -16,7 +16,7 @@
  * to 30 s. --kick resets the USB port every SECONDS seconds to test that; --no-recover stops at
  * the first failure instead.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #include "uac2device.h"

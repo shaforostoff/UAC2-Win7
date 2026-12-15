@@ -3,7 +3,7 @@
  * Each side keeps its own offset; the only shared state is the fill count,
  * which the writer raises and the reader lowers atomically.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #pragma once

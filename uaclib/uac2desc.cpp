@@ -1,7 +1,7 @@
 /*
  * UAC2 descriptor parser for the generic UAC2 ASIO driver. See uac2desc.h.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #include "uac2desc.h"

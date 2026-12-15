@@ -10,7 +10,7 @@
  * opens the driver's control panel while playing. The driver's own log
  * (%TEMP%\asiouac2.log for asiouac2) has the stream's counters.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #include <windows.h>

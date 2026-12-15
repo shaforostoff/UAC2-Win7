@@ -1,7 +1,7 @@
 /*
  * Playback stream engine for UAC2 devices bound to libusbK. See uac2stream.h.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #include "uac2stream.h"

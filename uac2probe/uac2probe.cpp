@@ -12,7 +12,7 @@
  * two reserved bytes, the 18-byte device descriptor, then the whole
  * configuration descriptor.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #include <windows.h>

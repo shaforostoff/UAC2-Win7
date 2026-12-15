@@ -23,7 +23,7 @@
  * Exit codes: 0 every UAC2 function found is on libusbK; 1 an error;
  * 2 no UAC2 audio function found; 3 some were left on another driver.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt. libwdi, which this links, is LGPL v3; see
  * Installer/libwdi/README.md.
  */

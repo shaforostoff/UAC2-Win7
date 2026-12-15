@@ -6,7 +6,7 @@
  * (read on a second thread), or the nominal rate when the endpoint needs no
  * feedback. Samples come from a render callback on the streaming thread.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #pragma once
