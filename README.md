@@ -46,9 +46,11 @@ Plug the device in, then run `UAC2-Win7-<version>-setup.exe`. It:
 
 - installs the ASIO driver for 32-bit players and, on 64-bit Windows, for 64-bit players too;
 - with **Bind connected UAC2 devices to libusbK** ticked, gives the audio interface of every
-  connected UAC2 device that has no driver yet the libusbK driver, which the ASIO driver talks to.
-  Other interfaces, such as volume buttons, keep their Windows drivers, and devices that already
-  have a driver are left alone.
+  connected UAC2 device that has no working driver yet the libusbK driver, which the ASIO driver
+  talks to. "No working driver" means none at all, or Windows' USB Audio Class 1 driver
+  (`usbaudio`), which Windows 7 sometimes matches to a UAC2 device but cannot start it with
+  (Device Manager shows code 10). Other interfaces, such as volume buttons or MIDI, keep their
+  Windows drivers, and devices on a vendor's driver are left alone.
 
 The binding step is `uac2bind`, built on [libwdi](https://github.com/pbatard/libwdi), the library
 inside Zadig. Like Zadig, it signs the driver package with a certificate it creates on this PC,
@@ -92,6 +94,10 @@ The same can be done by hand.
 2. In **Preferences → Playback → Output**, choose **ASIO : ASIO USB Audio Class 2 Driver** as the
    device.
 3. Play something. The device switches to each track's sample rate by itself.
+   Some devices run at a single rate (the HeadRush Flex Prime only at 48 kHz, for example: the
+   driver's control panel lists the rates). For those, add **Resampler (SoX)** in
+   **Preferences → Playback → DSP Manager** and set it to that rate, or tracks at other rates
+   will not play.
 
 Keep foobar2000's volume at 0 dB for bit-perfect output, and set the level on the device or the
 amplifier instead.
@@ -141,7 +147,8 @@ The installer puts these command-line tools in its `tools` folder. Each needs `l
   driver, and shows its audio functions, interfaces, formats and rates. Run it before Zadig, to
   see which interface to bind. `uac2probe usb` asks the device's clock (needs libusbK).
 - **`uac2bind list`** shows the UAC2 audio functions and their drivers; **`uac2bind install`**
-  binds those that have none (run as administrator). The installer and its Start menu shortcut
+  binds those with no working driver (run as administrator; `--force` also replaces any other
+  driver). The installer and its Start menu shortcut
   use it.
 - **`uac2play [VID:PID] [--rate HZ] [--seconds N]`** plays a test tone straight through libusbK,
   without ASIO, and prints the stream's state every second. `uac2play --help` lists all its
