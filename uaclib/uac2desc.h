@@ -6,7 +6,7 @@
  * endpoints. It has no libusbK or Windows dependency, so it can be tested
  * offline against saved descriptor dumps.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #pragma once

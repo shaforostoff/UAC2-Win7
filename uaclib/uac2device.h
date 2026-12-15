@@ -2,7 +2,7 @@
  * A UAC2 device opened through libusbK: its descriptors, parsed with
  * uac2desc, plus the clock and interface requests the streaming code needs.
  *
- * Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see
+ * Copyright (c) 2026, Nick Shaforostov. BSD licence, see
  * LICENSE-bsd.txt.
  */
 #pragma once

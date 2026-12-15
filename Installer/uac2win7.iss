@@ -1,7 +1,7 @@
 ; The UAC2-Win7 installer. Build it with build.ps1, which builds everything this script
 ; packs; ISCC on its own works only once that has run.
 ;
-; Copyright (c) 2026, the UAC2-Win7 contributors. BSD licence, see LICENSE-bsd.txt.
+; Copyright (c) 2026, Nick Shaforostov. BSD licence, see LICENSE-bsd.txt.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -13,7 +13,7 @@ AppId={{7E3B1A5C-4F2D-4C8E-9A61-2D5B8C0F3E94}
 AppName=UAC2-Win7
 AppVersion={#AppVersion}
 AppVerName=UAC2-Win7 {#AppVersion}
-AppPublisher=UAC2-Win7 contributors
+AppPublisher=Nick Shaforostov
 DefaultDirName={autopf}\UAC2-Win7
 DefaultGroupName=UAC2-Win7
 UninstallDisplayName=UAC2-Win7 ASIO driver
