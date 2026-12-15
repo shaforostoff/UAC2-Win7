@@ -63,7 +63,12 @@ static const double twoRaisedTo32Reciprocal = 1. / twoRaisedTo32;
 
 const char driverDescriptionLong[] = "ASIO USB Audio Class 2 Driver";
 const char driverDescriptionShort[] = "ASIO UAC2";
+// The ASIO SDK's registration finds the DLL by this name (GetModuleHandle), so it must match the file.
+#ifdef _WIN64
+const char driverDllName[] = "asiouac264.dll";
+#else
 const char driverDllName[] = "asiouac2.dll";
+#endif
 
 // class id
 // {CCB9056B-7B74-4677-8BDE-65E42ADB7A6A}
