@@ -61,6 +61,13 @@ public:
 	bool GetSampleRates(const Function& f, u8 clockId, std::vector<RateRange>& ranges);
 	bool SetSampleRate(const Function& f, u8 clockId, unsigned hz);
 
+	// Cycles the device's USB port: it drops off the bus and enumerates again, as if replugged.
+	// The handle is useless afterwards; Close, then Reopen.
+	bool ResetPort();
+	// Opens again the device last opened, by its VID:PID, so it is found after a port reset or a
+	// replug into another port. The configuration is parsed afresh: plans into the old one are stale.
+	bool Reopen();
+
 	// Interfaces stay claimed until Release or Close.
 	bool Claim(u8 interfaceNumber);
 	void Release(u8 interfaceNumber);
@@ -72,6 +79,7 @@ public:
 private:
 	KUSB_HANDLE m_handle;
 	DeviceInfo m_info;
+	unsigned m_lastVid, m_lastPid;   // kept across Close, for Reopen
 	Configuration m_cfg;
 	std::vector<u8> m_device;
 	std::vector<u8> m_config;
