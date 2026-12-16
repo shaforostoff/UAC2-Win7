@@ -7,12 +7,12 @@
 #
 # Needs Visual Studio 2022 (C++ with the v143 toolset and a Windows 10/11 SDK), Git,
 # Inno Setup 6 (ISCC.exe) and the ASIO SDK in "ASIO SDK". Run from any folder:
-#   powershell -ExecutionPolicy Bypass -File Installer\build.ps1 [-Version 0.3.0]
+#   powershell -ExecutionPolicy Bypass -File Installer\build.ps1 [-Version 0.3.1]
 #
 # Copyright (c) 2026, Nick Shaforostov. BSD licence, see LICENSE-bsd.txt.
 
 param(
-	[string]$Version = '0.3.0',
+	[string]$Version = '0.3.1',
 	[string]$Iscc = ''
 )
 

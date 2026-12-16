@@ -186,7 +186,7 @@ To build the installer, also install [Inno Setup 6](https://jrsoftware.org/isinf
 then run:
 
 ```bat
-powershell -ExecutionPolicy Bypass -File Installer\build.ps1 -Version 0.3.0
+powershell -ExecutionPolicy Bypass -File Installer\build.ps1 -Version 0.3.1
 ```
 
 It downloads libwdi 1.5.1 and checks its SHA-256, applies `Installer\libwdi\libwdi-1.5.1.patch`
