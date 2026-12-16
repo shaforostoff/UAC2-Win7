@@ -424,8 +424,11 @@ void AsioUAC2::StopThread()
 	InterlockedExchange(&m_threadStop, 1);
 	SetEvent(m_wake);
 	// A host may call stop() from inside bufferSwitch, on the ASIO thread itself: it exits on return.
+	// Otherwise wait as long as it takes: a recovery step can outlast any timeout (1.5 s after a port
+	// reset, control requests to a device that does not answer), and until the thread is gone it
+	// still uses the device, the stream and the ring, and may call bufferSwitch.
 	if (GetCurrentThreadId() != m_asioThreadId)
-		WaitForSingleObject(m_asioThread, 2000);
+		WaitForSingleObject(m_asioThread, INFINITE);
 	CloseHandle(m_asioThread);
 	m_asioThread = NULL;
 	m_asioThreadId = 0;
