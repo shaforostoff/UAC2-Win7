@@ -203,7 +203,6 @@ It downloads libwdi 1.5.1 and checks its SHA-256, applies `Installer\libwdi\libw
 | `Installer` | The installer: `build.ps1`, the Inno Setup script and the libwdi patch. |
 | `testdata` | Descriptor dumps of tested devices, used by the parser's tests. |
 | `DriverPackages` | The libusbK 3.0.7 driver files, which the installer embeds. |
-| `WidgetTest`, `WidgetControl`, `dump2wav` | Left from Win-Widget, not yet updated for UAC2-Win7. |
 
 ## History and licence
 

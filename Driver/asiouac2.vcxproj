@@ -152,7 +152,7 @@
       <Culture>0x0409</Culture>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>odbc32.lib;odbccp32.lib;winmm.lib;libusbK.lib;uaclib.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;libusbK.lib;uaclib.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>.\Debug/asiouac2.dll</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <AdditionalLibraryDirectories>..\libusbK-dev-kit\bin\lib\x86;.\Debug;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
@@ -198,7 +198,7 @@
       <Culture>0x0409</Culture>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>odbc32.lib;odbccp32.lib;winmm.lib;libusbK.lib;uaclib.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;libusbK.lib;uaclib.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>.\Debug/asiouac2.dll</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <AdditionalLibraryDirectories>..\libusbK-dev-kit\bin\lib\x86;.\Debug;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
@@ -245,7 +245,7 @@
       <Culture>0x0409</Culture>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>odbc32.lib;odbccp32.lib;winmm.lib;libusbK.lib;uaclib.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;libusbK.lib;uaclib.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>.\Release\bin\asiouac2.dll</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <AdditionalLibraryDirectories>..\libusbK-dev-kit\bin\lib\x86;..\uaclib\Release\bin;.\Release\bin;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
@@ -292,7 +292,7 @@
       <Culture>0x0409</Culture>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>odbc32.lib;odbccp32.lib;winmm.lib;libusbK.lib;uaclib64.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;libusbK.lib;uaclib64.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>.\Release\bin64\asiouac264.dll</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <AdditionalLibraryDirectories>..\uaclib\Release\bin64;..\libusbK-dev-kit\bin\lib\amd64;.\Release\bin64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
@@ -339,7 +339,7 @@
       <Culture>0x0409</Culture>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>odbc32.lib;odbccp32.lib;winmm.lib;libusbK.lib;uaclib.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;libusbK.lib;uaclib.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>.\Release with Trace\bin\asiouac2.dll</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <AdditionalLibraryDirectories>..\libusbK-dev-kit\bin\lib\x86;.\Release with Trace\bin;..\uaclib\Release with Trace\bin;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
@@ -386,7 +386,7 @@
       <Culture>0x0409</Culture>
     </ResourceCompile>
     <Link>
-      <AdditionalDependencies>odbc32.lib;odbccp32.lib;winmm.lib;libusbK.lib;uaclib64.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>winmm.lib;libusbK.lib;uaclib64.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <OutputFile>.\Release with Trace\bin64\asiouac264.dll</OutputFile>
       <SuppressStartupBanner>true</SuppressStartupBanner>
       <AdditionalLibraryDirectories>..\libusbK-dev-kit\bin\lib\amd64;..\uaclib\Release with Trace\bin64;.\Release with Trace\bin64;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
