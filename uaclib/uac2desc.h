@@ -166,6 +166,7 @@ bool Parse(const u8* config, size_t length, const u8* deviceDescriptor, UsbSpeed
 bool ChoosePlayback(const Configuration& cfg, int bits, StreamPlan& out, unsigned rate = 0);
 
 // Whether the plan's data packets are big enough for `rate` (one frame above nominal, for feedback).
+// PlaybackStream::Start refuses what this refuses.
 bool CanCarryRate(const StreamPlan& plan, UsbSpeed speed, unsigned rate);
 
 // Human-readable report of everything parsed, plus the playback/recording plans.

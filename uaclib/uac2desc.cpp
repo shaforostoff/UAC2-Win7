@@ -490,8 +490,10 @@ bool CanCarryRate(const StreamPlan& plan, UsbSpeed speed, unsigned rate)
 {
 	if (!plan.alt || !plan.data || plan.alt->subslotSize == 0 || plan.alt->nrChannels == 0)
 		return false;
+	// A packet carries the nominal frames rounded down or up, and one more while feedback runs above
+	// nominal: at most the nominal rounded down, plus one.
 	unsigned long long perPacket = (unsigned long long)rate * plan.data->IntervalMicroseconds(speed);
-	unsigned frames = (unsigned)((perPacket + 999999) / 1000000) + 1;
+	unsigned frames = (unsigned)(perPacket / 1000000) + 1;
 	unsigned capacity = plan.data->PacketBytes() * plan.data->TransactionsPerMicroframe()
 		/ (plan.alt->subslotSize * plan.alt->nrChannels);
 	return frames <= capacity;

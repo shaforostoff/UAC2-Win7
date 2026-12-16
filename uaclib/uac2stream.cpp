@@ -113,14 +113,13 @@ bool PlaybackStream::Start(Device& dev, const StreamPlan& plan, unsigned rate, R
 	m_packetsPerTransfer = (int)(unitsPerMs / m_dataPeriod) * m_options.msPerTransfer;
 	m_maxFramesPerPacket = plan.data->PacketBytes() * plan.data->TransactionsPerMicroframe() / m_format.FrameBytes();
 	m_nominalPerUnit = (unsigned)(((unsigned long long)rate << 16) / m_unitsPerSecond);
-	unsigned nominalPerPacket = m_nominalPerUnit * m_dataPeriod;
-	if ((int)(nominalPerPacket >> 16) + 1 > m_maxFramesPerPacket)
+	if (!CanCarryRate(plan, dev.Speed(), rate))
 	{
 		char buf[160];
 		sprintf_s(buf, "%u Hz needs more than the %d frames a packet of this alt setting can hold", rate, m_maxFramesPerPacket);
 		return Fail(buf);
 	}
-	m_perPacket = (LONG)nominalPerPacket;
+	m_perPacket = (LONG)(m_nominalPerUnit * m_dataPeriod);
 	m_accumulator = 0;
 	m_shiftKnown = false;
 
