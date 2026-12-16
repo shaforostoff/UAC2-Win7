@@ -367,6 +367,13 @@ ASIOError AsioUAC2::start()
 		return ASE_NotPresent;
 	if (!callbacks || !m_buffersCreated)
 		return ASE_InvalidMode;
+	// setSampleRate may have changed the channel count or sample size, and asked the host to reset:
+	// the buffers are the wrong size for the stream until the host creates them again.
+	if (m_outBuffers.size() != (size_t)m_numOutputs || m_staging.size() != (size_t)blockFrames * FrameBytes())
+	{
+		SetError("the sample format changed with the rate: the buffers have to be created again");
+		return ASE_InvalidMode;
+	}
 
 	m_ring.Resize((size_t)RingBlocks() * blockFrames * FrameBytes());   // depends on the rate: sized here
 	toggle = 0;
