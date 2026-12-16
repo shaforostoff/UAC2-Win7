@@ -2,7 +2,7 @@ UAC2-Win7 lets ASIO players such as foobar2000 play to USB Audio Class 2 devices
 
 What this installer does:
 
-1. It installs the ASIO driver, "ASIO USB Audio Class 2 Driver", for 32-bit players and, on 64-bit Windows, for 64-bit players too.
+1. It installs the ASIO driver, "USB Audio Class 2", for 32-bit players and, on 64-bit Windows, for 64-bit players too.
 
 2. If you leave "Bind connected UAC2 devices to libusbK" ticked, it gives the audio part of every connected UAC2 device that has no working driver yet the libusbK driver, which the ASIO driver talks to. This is what Zadig does by hand. "No working driver" also covers Windows' USB Audio Class 1 driver, which Windows 7 sometimes gives a UAC2 device but cannot start it with. Other parts of a device, such as volume buttons or MIDI, keep their Windows drivers, and devices on a vendor's driver are left alone.
 

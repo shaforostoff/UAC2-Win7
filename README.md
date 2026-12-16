@@ -91,7 +91,7 @@ The same can be done by hand.
 1. foobar2000 1.x needs its ASIO output component, `foo_out_asio`, from the foobar2000
    components page. Install it through **Preferences → Components → Install…** and restart
    foobar2000.
-2. In **Preferences → Playback → Output**, choose **ASIO : ASIO USB Audio Class 2 Driver** as the
+2. In **Preferences → Playback → Output**, choose **ASIO : USB Audio Class 2** as the
    device.
 3. Play something. The device switches to each track's sample rate by itself.
    Some devices run at a single rate (the HeadRush Flex Prime only at 48 kHz, for example: the

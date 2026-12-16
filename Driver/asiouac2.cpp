@@ -63,7 +63,10 @@ static const double twoRaisedTo32Reciprocal = 1. / twoRaisedTo32;
 //------------------------------------------------------------------------------------------
 // COM
 
-const char driverDescriptionLong[] = "ASIO USB Audio Class 2 Driver";
+// Hosts show this name, and most of them already say it is an ASIO driver ("ASIO : ..." in foobar2000).
+const char driverDescriptionLong[] = "USB Audio Class 2";
+// Names older versions registered under SOFTWARE\ASIO: removed so an upgrade doesn't list the driver twice.
+static const char* const oldDriverNames[] = { "ASIO USB Audio Class 2 Driver" };
 const char driverDescriptionShort[] = "ASIO UAC2";
 
 // class id
@@ -143,6 +146,8 @@ HRESULT _stdcall DllRegisterServer()
 	const std::string clsidKey = "CLSID\\" + clsid;
 	const std::string asioKey = std::string("SOFTWARE\\ASIO\\") + driverDescriptionLong;
 	DeleteRegTree(HKEY_CLASSES_ROOT, clsidKey);   // whatever an older registration left there
+	for (const char* old : oldDriverNames)
+		DeleteRegTree(HKEY_LOCAL_MACHINE, std::string("SOFTWARE\\ASIO\\") + old);
 	LONG rc;
 	if ((rc = SetRegString(HKEY_CLASSES_ROOT, clsidKey, NULL, driverDescriptionLong)) != ERROR_SUCCESS
 		|| (rc = SetRegString(HKEY_CLASSES_ROOT, clsidKey + "\\InprocServer32", NULL, path)) != ERROR_SUCCESS
@@ -158,6 +163,8 @@ HRESULT _stdcall DllRegisterServer()
 //
 HRESULT _stdcall DllUnregisterServer()
 {
+	for (const char* old : oldDriverNames)
+		DeleteRegTree(HKEY_LOCAL_MACHINE, std::string("SOFTWARE\\ASIO\\") + old);
 	LONG rc1 = DeleteRegTree(HKEY_LOCAL_MACHINE, std::string("SOFTWARE\\ASIO\\") + driverDescriptionLong);
 	LONG rc2 = DeleteRegTree(HKEY_CLASSES_ROOT, "CLSID\\" + ClsidString());
 	if (rc1 != ERROR_SUCCESS)

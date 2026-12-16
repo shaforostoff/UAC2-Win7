@@ -1,5 +1,5 @@
 LIBRARY			ASIOUAC2
-DESCRIPTION		'ASIO USB Audio Class 2 Driver'
+DESCRIPTION		'USB Audio Class 2 ASIO driver'
 PROTMODE
 EXPORTS	
 				DllMain
