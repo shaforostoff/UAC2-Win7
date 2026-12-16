@@ -11,9 +11,12 @@ builds on the GPL v3 in `COPYING`).
 
 - builds for libusbK only: no WinUSB (so no WDK) and no libusb-win32;
 - embeds the libusbK 3.0.7 driver files from `DriverPackages`, which build.ps1 lays out in
-  `Installer\build\libusbK-3.0.7`, with the KMDF 1.9 coinstaller they come with (WDF_VER 1009);
-- fixes the coinstaller's file name in the libusbK case, which lost its leading zero
-  (`WdfCoInstaller1009.dll` instead of `WdfCoInstaller01009.dll`);
+  `Installer\build\libusbK-3.0.7`: `libusbK.sys` and `libusbK.dll`, x86 and amd64;
+- leaves out the KMDF 1.9 co-installer that libusbK comes with, from the embedded files, the INF
+  and the catalog. Windows 7 and later include KMDF 1.9, all libusbK 3.0.7 needs (WDF_VER 1009
+  still sets the INF's KMDF version), and the two co-installers were 3 MB of the 6 MB installer;
+- leaves out `libusb0.dll` the same way: the driver and tools use libusbK's own API, not
+  libusb-win32's;
 - runs the embedder as `.\embedder`, so the build step does not depend on Windows searching the
   current folder for programs;
 - drops the ARM64 helper, so no ARM64 build tools are needed.

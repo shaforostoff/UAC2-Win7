@@ -26,7 +26,7 @@ $libwdiUrl = "https://codeload.github.com/pbatard/libwdi/zip/refs/tags/v$libwdiV
 $libwdiSha256 = '746547AAF927CAE44C75512D763941805928427F4BA4DF3DBB40C3F7F561821E'
 # The files the patch changes, as LF text: the archive has some of them with CRLF.
 $patchedFiles = 'msvc/config.h', 'libwdi/embedder_files.h', 'libwdi/.msvc/libwdi_static.vcxproj',
-	'libwdi/.msvc/libwdi_dll.vcxproj'
+	'libwdi/.msvc/libwdi_dll.vcxproj', 'libwdi/libusbk.inf.in', 'libwdi/libusbk.cat.in'
 
 function Step($text) { Write-Host "== $text" -ForegroundColor Cyan }
 
@@ -95,13 +95,9 @@ if (Test-Path $libusbK) { Remove-Item -Recurse -Force $libusbK }
 $packages = Join-Path $root 'DriverPackages'
 $layout = @{
 	'sys\x86\libusbK.sys' = 'x86\libusbK.sys'
-	'sys\x86\WdfCoInstaller01009.dll' = 'x86\WdfCoInstaller01009.dll'
 	'sys\amd64\libusbK.sys' = 'amd64\libusbK.sys'
-	'sys\amd64\WdfCoInstaller01009.dll' = 'amd64\WdfCoInstaller01009.dll'
 	'dll\x86\libusbK.dll' = 'x86\libusbK_x86.dll'
-	'dll\x86\libusb0.dll' = 'x86\libusb0_x86.dll'
 	'dll\amd64\libusbK.dll' = 'amd64\libusbK.dll'
-	'dll\amd64\libusb0.dll' = 'amd64\libusb0.dll'
 }
 foreach ($to in $layout.Keys) {
 	$dest = Join-Path $libusbK $to
